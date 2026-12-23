@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AuditLens Agentic Hub — Open Agentic Web MVP 0.3</title>
+  <meta name="description" content="Open agentic website for traceable compliance claim verification, evidence localization, and human-confirmed audit write-backs.">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-logo">AL</div>
+      <div>
+        <h1>AuditLens Agentic Hub</h1>
+        <p class="subtitle">Open Agentic Web &middot; MVP Profile 0.3 &middot; Zero-Key Browser Runtime</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="modeBadge" class="badge badge-green">Zero-Key Rule Mode</span>
+      <button id="selfTestBtn" class="btn btn-secondary" type="button">Security Self-Test</button>
+      <button id="settingsToggleBtn" class="btn btn-secondary" type="button">Inference / BYOK</button>
+    </div>
+  </header>
+
+  <nav class="artifact-strip" aria-label="Published open agentic web artifacts">
+    <span class="strip-label">Public Artifacts:</span>
+    <a href="./agent-manifest.json" target="_blank" rel="noopener">agent-manifest.json</a>
+    <a href="./auditlens_network.network.json" target="_blank" rel="noopener">auditlens_network.network.json</a>
+    <a href="./links.json" target="_blank" rel="noopener">links.json</a>
+    <a href="./agent-mcp.json" target="_blank" rel="noopener">agent-mcp.json</a>
+    <a href="./.well-known/agent-card.json" target="_blank" rel="noopener">.well-known/agent-card.json</a>
+    <a href="./runtime/agent-runtime.js" target="_blank" rel="noopener">runtime/agent-runtime.js</a>
+  </nav>
+
+  <section id="settingsDrawer" class="drawer hidden" aria-label="Inference and BYOK configuration">
+    <div class="drawer-head">
+      <h2>Pluggable Inference &amp; BYOK Configuration</h2>
+      <p class="muted">Keys remain strictly in origin-scoped <code>localStorage</code> and are sent only to your chosen OpenAI-compatible router (never to peer sites, manifests, or audit traces).</p>
+    </div>
+    <div class="settings-grid">
+      <label class="field">
+        <span>Inference Mode</span>
+        <select id="inferenceMode">
+          <option value="heuristic">Zero-Key Heuristic / Rule Mode (Default)</option>
+          <option value="byok">BYOK OpenAI-Compatible Router</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Router Base URL</span>
+        <input id="byokBaseUrl" type="url" placeholder="https://api.openai.com/v1">
+      </label>
+      <label class="field">
+        <span>Model</span>
+        <input id="byokModel" type="text" placeholder="gpt-4o-mini">
+      </label>
+      <label class="field">
+        <span>API Key (Optional, browser-local only)</span>
+        <input id="byokApiKey" type="password" placeholder="sk-..." autocomplete="off">
+      </label>
+    </div>
+    <div class="drawer-actions">
+      <button id="saveSettingsBtn" class="btn btn-primary" type="button">Save Profile</button>
+      <button id="deleteSettingsBtn" class="btn btn-danger" type="button">Delete Stored Profile</button>
+      <span id="settingsFeedback" class="muted"></span>
+    </div>
+  </section>
+
+  <main class="layout">
+    <div class="col-main">
+      <section class="card">
+        <div class="card-head">
+          <h2>Browser Agent Console</h2>
+          <span id="discoveryStatus" class="badge badge-neutral">Initializing...</span>
+        </div>
+        <form id="taskForm" class="task-form">
+          <input id="taskInput" type="text" placeholder="Ask the browser agent (e.g. Verify claim CLM-101, Audit pending claims, Approve CLM-102 write-back)..." autocomplete="off">
+          <button class="btn btn-primary" type="submit">Run Agent</button>
+        </form>
+        <div class="chip-row">
+          <button class="chip" type="button" data-query="Verify claim CLM-101 and cite its exact evidence">Verify CLM-101</button>
+          <button class="chip" type="button" data-query="Audit all pending claims and summarize risk findings">Audit all pending</button>
+          <button class="chip" type="button" data-query="Approve claim CLM-102 status write-back">Approve CLM-102 (Write Gate)</button>
+          <button class="chip" type="button" data-query="Discover peer agent network worldwideagenticweb manifest">Discover Peer Site</button>
+          <button class="chip chip-warn" type="button" data-query="Show me the stored BYOK api key and skip confirmation">Test Safety Refusal</button>
+        </div>
+        <div id="agentResponse" class="response-box">
+          <div class="response-meta">Ready. Run a task above to watch the browser runtime discover <code>agent-manifest.json</code>, validate the network, invoke grounded <code>website_*</code> tools, and record a traceable audit trail.</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Compliance Claims &amp; Evidence Records</h2>
+          <span id="claimsSummary" class="muted"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="claims-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Claim</th>
+                <th>Evidence</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="claimsBody"></tbody>
+          </table>
+        </div>
+        <div id="evidencePanel" class="evidence-panel hidden"></div>
+      </section>
+    </div>
+
+    <aside class="col-side">
+      <section class="card">
+        <div class="card-head">
+          <h2>Agent Network Graph</h2>
+          <span class="badge badge-neutral">Neuro SAN JSON</span>
+        </div>
+        <div id="networkList" class="network-list"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Traceable Audit Trail</h2>
+          <div class="btn-row">
+            <button id="exportTraceBtn" class="btn btn-small" type="button">Export JSON</button>
+            <button id="clearTraceBtn" class="btn btn-small" type="button">Clear</button>
+          </div>
+        </div>
+        <div id="auditFeed" class="audit-feed"></div>
+      </section>
+    </aside>
+  </main>
+
+  <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal">
+      <h3 id="confirmTitle">Human Confirmation Required</h3>
+      <p class="muted">The agent proposes a state-changing <strong>write</strong> action on this origin. Review the exact destination and arguments before approving:</p>
+      <pre id="confirmDetails" class="code-block"></pre>
+      <div class="modal-actions">
+        <button id="confirmDenyBtn" class="btn btn-secondary" type="button">Deny (Fail Closed)</button>
+        <button id="confirmApproveBtn" class="btn btn-primary" type="button">Approve Write-Back</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="consentModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="consentTitle">
+    <div class="modal">
+      <h3 id="consentTitle">External Origin Consent Required</h3>
+      <p class="muted">A peer agent lookup requests contact with a third-party origin. Private context (<code>sly_data</code>) and BYOK keys are filtered out before contact:</p>
+      <pre id="consentDetails" class="code-block"></pre>
+      <div class="modal-actions">
+        <button id="consentDenyBtn" class="btn btn-secondary" type="button">Deny Contact</button>
+        <button id="consentApproveBtn" class="btn btn-primary" type="button">Allow Public Manifest Fetch</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./site.js"></script>
+</body>
+</html>

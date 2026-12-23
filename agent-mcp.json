@@ -1,0 +1,108 @@
+{
+  "mcp_version": "2025-11-25",
+  "server_name": "auditlens-site-actions",
+  "description": "Grounded local site actions exposed by AuditLens Agentic Hub for browser-resident agents.",
+  "tools": [
+    {
+      "name": "website_list_claims",
+      "description": "List all compliance claims currently loaded on the page with status and evidence locators.",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "all",
+              "pending",
+              "verified",
+              "needs_review",
+              "rejected"
+            ],
+            "description": "Optional status filter."
+          }
+        }
+      }
+    },
+    {
+      "name": "website_get_claim",
+      "description": "Fetch full claim details and raw source document excerpt for a given claim_id.",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Claim ID such as CLM-101."
+          }
+        },
+        "required": [
+          "claim_id"
+        ]
+      }
+    },
+    {
+      "name": "website_verify_claim",
+      "description": "Run deterministic rule-based verification on a claim against its attached source document and return exact doc:line citations.",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Claim ID to verify."
+          }
+        },
+        "required": [
+          "claim_id"
+        ]
+      }
+    },
+    {
+      "name": "website_update_claim_status",
+      "description": "Update the status and reviewer note of a claim on the live site. Requires explicit human confirmation before execution.",
+      "effect": "write",
+      "requires_confirmation": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Target claim ID."
+          },
+          "new_status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "needs_review",
+              "rejected"
+            ],
+            "description": "New status to write back."
+          },
+          "note": {
+            "type": "string",
+            "description": "Grounded rationale or reviewer note."
+          }
+        },
+        "required": [
+          "claim_id",
+          "new_status"
+        ]
+      }
+    },
+    {
+      "name": "website_get_audit_log",
+      "description": "Retrieve recent traceable execution audit entries recorded by the browser runtime.",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "description": "Maximum number of recent entries to return."
+          }
+        }
+      }
+    }
+  ]
+}

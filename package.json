@@ -1,0 +1,15 @@
+{
+  "name": "auditlens-agentic-web",
+  "version": "0.1.0",
+  "description": "Open Agentic Web MVP Profile 0.3 compliant website for traceable claim verification and evidence auditing.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node tests/self_check.mjs",
+    "check": "node tests/self_check.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

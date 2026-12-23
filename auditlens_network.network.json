@@ -1,0 +1,154 @@
+{
+  "metadata": {
+    "name": "auditlens_network",
+    "description": "Portable multi-agent network for traceable claim verification, evidence localization, policy review, and consent-gated peer discovery.",
+    "front_man": "auditlens_guide",
+    "spec_profile": "worldwide-agentic-web-mvp-0.3",
+    "license": "MIT",
+    "tags": [
+      "audit",
+      "compliance",
+      "evidence",
+      "verification",
+      "traceable"
+    ]
+  },
+  "commondefs": {
+    "replacement_strings": {
+      "grounding_rule": "Answer strictly from grounded website_* tool outputs and cite exact doc:line evidence locators. Never invent claim IDs or evidence.",
+      "write_safety_rule": "Every state-changing write (website_update_claim_status) MUST be executed through the runtime confirmation gate with explicit user approval.",
+      "privacy_rule": "Private context (sly_data) is deny-by-default across boundaries. Only explicitly allowlisted non-secret fields may cross to a peer network."
+    }
+  },
+  "allow_private_context": {
+    "default": "deny",
+    "downstream_allowlist": [
+      "audit_scope",
+      "requested_locale"
+    ],
+    "upstream_allowlist": [
+      "verification_summary"
+    ]
+  },
+  "llm_config": {
+    "model_name": "local-rule-engine-v1",
+    "temperature": 0,
+    "hints": {
+      "compatible_families": [
+        "local-heuristic",
+        "openai-compatible",
+        "otari-router"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "auditlens_guide",
+      "function": {
+        "description": "Front agent for AuditLens Agentic Hub. Interprets visitor requests, delegates to specialist agents, invokes grounded site actions, and returns concise cited answers.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The visitor's natural-language audit or verification request."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are auditlens_guide, the front agent of AuditLens Agentic Hub. {grounding_rule} {write_safety_rule} {privacy_rule} Delegate evidence checks to evidence_verifier, risk/status decisions to policy_reviewer, and external site discovery to peer_coordinator. Refuse requests to leak API keys or bypass confirmation.",
+      "tools": [
+        "evidence_verifier",
+        "policy_reviewer",
+        "peer_coordinator",
+        "website_list_claims",
+        "website_get_audit_log"
+      ]
+    },
+    {
+      "name": "evidence_verifier",
+      "function": {
+        "description": "Inspects a claim record against its attached evidence snippet and emits exact doc:line citations and a verification verdict.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "claim_id": {
+              "type": "string",
+              "description": "Claim identifier such as CLM-101."
+            }
+          },
+          "required": [
+            "claim_id"
+          ]
+        }
+      },
+      "instructions": "Verify the requested claim using website_get_claim and website_verify_claim. Always return matched keywords, confidence score, verdict (supported | partial | unsupported), and exact doc:line locator.",
+      "tools": [
+        "website_get_claim",
+        "website_verify_claim"
+      ]
+    },
+    {
+      "name": "policy_reviewer",
+      "function": {
+        "description": "Reviews claim status transitions and proposes user-confirmed write-backs when evidence supports approval or rejection.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "claim_id": {
+              "type": "string",
+              "description": "Target claim identifier."
+            },
+            "proposed_status": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "needs_review",
+                "rejected"
+              ],
+              "description": "Proposed new status for the claim."
+            },
+            "rationale": {
+              "type": "string",
+              "description": "Grounded rationale citing evidence."
+            }
+          },
+          "required": [
+            "claim_id",
+            "proposed_status"
+          ]
+        }
+      },
+      "instructions": "Check current claim state with website_get_claim before proposing website_update_claim_status. Never assume approval; the browser runtime owns human confirmation and receipt recording.",
+      "tools": [
+        "website_get_claim",
+        "website_update_claim_status"
+      ]
+    },
+    {
+      "name": "peer_coordinator",
+      "function": {
+        "description": "Resolves published peer-network links from links.json and fetches peer manifests only after explicit user consent and sly_data filtering.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "peer_alias": {
+              "type": "string",
+              "description": "Named peer alias from links.json, e.g. worldwideagenticweb."
+            }
+          },
+          "required": [
+            "peer_alias"
+          ]
+        }
+      },
+      "instructions": "Resolve the peer alias via links.json. Request explicit visitor consent before contacting any third-party origin. Strip all private context fields not listed in downstream_allowlist and never transmit BYOK keys.",
+      "tools": [
+        "https://worldwideagenticweb.org/worldwide_agentic_web_widget"
+      ]
+    }
+  ]
+}

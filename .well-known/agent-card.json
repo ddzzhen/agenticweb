@@ -1,0 +1,40 @@
+{
+  "name": "AuditLens Agentic Hub",
+  "description": "Open agentic website for traceable compliance claim verification, evidence localization, and human-confirmed audit write-backs.",
+  "version": "0.1.0",
+  "protocolVersion": "0.3",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "stateTransitionHistory": true
+  },
+  "defaultInputModes": [
+    "text/plain"
+  ],
+  "defaultOutputModes": [
+    "text/plain",
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "verify-claim",
+      "name": "Verify Claim with Evidence Locator",
+      "description": "Checks a compliance claim against its source excerpt and emits exact doc:line citations."
+    },
+    {
+      "id": "audit-pending",
+      "name": "Audit Pending Claims",
+      "description": "Runs batch deterministic verification over all pending claims and summarizes risk findings."
+    },
+    {
+      "id": "confirm-status-writeback",
+      "name": "Human-Confirmed Status Write-Back",
+      "description": "Proposes status updates for claims and pauses for explicit user approval before mutating state."
+    }
+  ],
+  "extensions": {
+    "agentic_web_manifest": "./agent-manifest.json",
+    "portable_network": "./auditlens_network.network.json",
+    "links_map": "./links.json"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "networks": {
+    "auditlens_network": {
+      "worldwideagenticweb": "https://worldwideagenticweb.org/worldwide_agentic_web_widget"
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "brand": "AuditLens Agentic Hub",
+  "spec_profile": "worldwide-agentic-web-mvp-0.3",
+  "description": "Open agentic website for traceable compliance claim verification, evidence localization, and human-in-the-loop audit sign-off.",
+  "networks": [
+    {
+      "name": "auditlens_network",
+      "front_man": "auditlens_guide",
+      "hocon": "./auditlens_network.network.json",
+      "description": "Verifies claims against grounded evidence records, explains audit findings with doc:line citations, requests human approval before write-backs, and composes peer agent networks with consent.",
+      "sample_queries": [
+        "Verify claim CLM-101 and cite its exact evidence",
+        "Audit all pending claims and summarize risk findings",
+        "Approve claim CLM-102 status write-back (requires confirmation)",
+        "Check peer agent network worldwideagenticweb manifest"
+      ]
+    }
+  ],
+  "llm_router": {
+    "mode": "heuristic-default",
+    "base_url": "https://api.openai.com/v1",
+    "byok_router": "https://api.openai.com/v1",
+    "default_model": "local-rule-engine-v1",
+    "mock": false,
+    "note": "Runs zero-key in local rule/heuristic mode by default. Visitors may optionally configure any OpenAI-compatible BYOK router (e.g. OpenAI, Mozilla Otari, OpenRouter, or local Ollama)."
+  },
+  "peer_policy": {
+    "mode": "consent-required",
+    "deny_private_context_by_default": true
+  },
+  "allowed_peers": [
+    "https://worldwideagenticweb.org"
+  ],
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "links_map": "./links.json",
+    "exports": [
+      {
+        "network": "auditlens_network",
+        "front_man": "auditlens_guide",
+        "url": "./auditlens_network",
+        "aliases": [
+          "auditlens_network",
+          "auditlens_guide"
+        ]
+      }
+    ],
+    "imports": [
+      {
+        "alias": "worldwideagenticweb",
+        "url": "https://worldwideagenticweb.org/worldwide_agentic_web_widget",
+        "consent_required": true
+      }
+    ],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "runtime": {
+    "module": "./runtime/agent-runtime.js",
+    "execution_limits": {
+      "max_depth": 4,
+      "max_invocations": 12,
+      "max_remote_calls": 4,
+      "max_concurrency": 2,
+      "timeout_ms": 15000
+    }
+  },
+  "actions": {
+    "registry_module": "./site-actions.js",
+    "mcp_descriptor": "./agent-mcp.json",
+    "confirmation_required_effects": [
+      "write",
+      "irreversible"
+    ]
+  },
+  "deployment": {
+    "mode": "static",
+    "direct_byok": true,
+    "zero_key_default": true,
+    "public_mcp_facade": false
+  }
+}
