@@ -4,7 +4,14 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInitialState, createSiteActions } from "../site-actions.js";
-import { createAgentRuntime, validateNetwork, filterPrivateContext, redactSecrets } from "../runtime/agent-runtime.js";
+import {
+  createAgentRuntime,
+  validateNetwork,
+  expandCommonDefs,
+  getAllowlistForAgent,
+  filterPrivateContext,
+  redactSecrets
+} from "../runtime/agent-runtime.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -30,32 +37,49 @@ function readJson(rel) {
 async function main() {
   // (a) Public JSON artifacts compliance
   let manifest, network, links, mcp, card;
-  await record("agent-manifest.json schema & required fields", () => {
+  await record("agent-manifest.json schema, llm_router, peer_policy=closed, actions v1", () => {
     manifest = readJson("agent-manifest.json");
     assert.equal(manifest.spec_profile, "worldwide-agentic-web-mvp-0.3");
     assert.ok(Array.isArray(manifest.networks) && manifest.networks.length >= 1);
     const net = manifest.networks[0];
     assert.ok(net.name && net.front_man && net.hocon);
-    assert.ok(manifest.llm_router && manifest.peer_policy && manifest.linking);
+    assert.equal(manifest.peer_policy.mode, "closed");
+    assert.ok(manifest.allowed_peers.includes("https://worldwideagenticweb.org"));
+    assert.equal(manifest.llm_router.default_model, null);
+    assert.ok(manifest.linking.exports[0].url.startsWith("https://ddzzhen.github.io/agenticweb/"));
+    assert.equal(manifest.actions.version, 1);
+    assert.equal(manifest.actions.agentTools.length, 5);
   });
 
-  await record("auditlens_network.network.json portable Neuro SAN validation", () => {
+  await record("auditlens_network.network.json Neuro SAN toolbox, allow.sly_data & commondefs", () => {
     network = readJson("auditlens_network.network.json");
     const actions = createSiteActions(createInitialState());
     const check = validateNetwork(network, manifest, actions);
     assert.equal(check.ok, true, check.errors.join("; "));
     assert.equal(check.front_man, "auditlens_guide");
     assert.equal(check.agent_count, 4);
+    assert.equal(check.toolbox_count, 5);
+    // commondefs expansion
+    const expanded = expandCommonDefs(network);
+    const front = expanded.tools.find(n => n.name === "auditlens_guide");
+    assert.ok(!front.instructions.includes("{grounding_rule}"));
+    assert.ok(front.instructions.includes("website_*"));
+    // standard allow.to_downstream.sly_data
+    const peerAllow = getAllowlistForAgent(network, "peer_coordinator", "to_downstream");
+    assert.deepEqual(peerAllow, ["audit_scope", "requested_locale"]);
   });
 
-  await record("links.json, agent-mcp.json, .well-known/agent-card.json valid", () => {
+  await record("links.json, agent-mcp.json, .well-known/agent-card.json full HTTPS URLs", () => {
     links = readJson("links.json");
     mcp = readJson("agent-mcp.json");
     card = readJson(".well-known/agent-card.json");
     assert.equal(links.version, 1);
     assert.ok(links.networks.auditlens_network.worldwideagenticweb.startsWith("https://"));
+    assert.ok(links.networks.auditlens_network.auditlens_self.startsWith("https://ddzzhen.github.io/agenticweb/"));
     assert.ok(Array.isArray(mcp.tools) && mcp.tools.length === 5);
-    assert.ok(card.name && Array.isArray(card.skills) && card.skills.length >= 3);
+    assert.ok(card.extensions.agentic_web_manifest.startsWith("https://ddzzhen.github.io/agenticweb/"));
+    assert.ok(card.extensions.portable_network.startsWith("https://ddzzhen.github.io/agenticweb/"));
+    assert.ok(card.extensions.links_map.startsWith("https://ddzzhen.github.io/agenticweb/"));
   });
 
   // (b) Runtime module & security boundaries
@@ -69,6 +93,136 @@ async function main() {
     assert.deepEqual(Object.keys(f.forwarded), ["audit_scope"]);
     assert.deepEqual(f.stripped, ["secret"]);
     assert.ok(!redactSecrets({ k: "sk-1234567890abcd" }, "sk-1234567890abcd").includes("1234567890"));
+  });
+
+  // (P0-3) allowed_peers enforcement + full peer .network.json fetch & validation
+  await record("Peer policy blocks unlisted origin before consent or fetch", async () => {
+    let consentCalled = false;
+    let fetchCalled = false;
+    const state = createInitialState();
+    const runtime = createAgentRuntime({
+      siteActions: createSiteActions(state),
+      manifest,
+      network,
+      links,
+      confirmConsent: async () => { consentCalled = true; return true; },
+      fetch: async () => { fetchCalled = true; throw new Error("should not fetch"); }
+    });
+    const res = await runtime.resolvePeer("https://unlisted-evil.example/net");
+    assert.equal(res.ok, false);
+    assert.equal(res.outcome, "blocked_by_policy");
+    assert.equal(consentCalled, false);
+    assert.equal(fetchCalled, false);
+  });
+
+  await record("Peer full loading chain fetches manifest + .network.json and validates (no BYOK leak)", async () => {
+    const seenRequests = [];
+    const mockPeerManifest = {
+      brand: "World Wide Agentic Web",
+      networks: [{ name: "worldwide_agentic_web_widget", front_man: "guide", hocon: "./widget.network.json" }]
+    };
+    const mockPeerNetwork = {
+      metadata: { name: "worldwide_agentic_web_widget", front_man: "guide" },
+      tools: [{ name: "guide", function: { description: "Peer guide" }, instructions: "Answer", tools: [] }]
+    };
+    const state = createInitialState();
+    const runtime = createAgentRuntime({
+      siteActions: createSiteActions(state),
+      manifest,
+      network,
+      links,
+      inference: { mode: "byok", api_key: "sk-never-send-to-peer", base_url: "https://router.example/v1", model: "gpt-4o-mini" },
+      confirmConsent: async () => true,
+      fetch: async (url, opts) => {
+        seenRequests.push({ url, headers: opts?.headers || {}, credentials: opts?.credentials });
+        if (url.endsWith("/agent-manifest.json")) {
+          return new Response(JSON.stringify(mockPeerManifest), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (url.endsWith("/widget.network.json")) {
+          return new Response(JSON.stringify(mockPeerNetwork), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response("Not Found", { status: 404 });
+      }
+    });
+    const res = await runtime.resolvePeer("worldwideagenticweb", { audit_scope: "pub", secret_tok: "xyz" });
+    assert.equal(res.ok, true, res.reason);
+    assert.equal(res.peer_front_man, "guide");
+    assert.equal(res.peer_agent_count, 1);
+    assert.equal(seenRequests.length, 2);
+    for (const r of seenRequests) {
+      assert.equal(r.credentials, "omit");
+      assert.equal(Boolean(r.headers.Authorization || r.headers.authorization), false);
+    }
+  });
+
+  // (P0-4) Budget & timeout enforcement + BYOK preflight + BYOK tool-calling loop
+  await record("Execution budget enforces max_depth and max_invocations fail-closed", async () => {
+    const state = createInitialState();
+    const runtime = createAgentRuntime({
+      siteActions: createSiteActions(state),
+      manifest,
+      network,
+      links,
+      limits: { max_depth: 1, max_invocations: 2, timeout_ms: 5000, max_concurrency: 2, max_remote_calls: 2 }
+    });
+    const res = await runtime.run("Audit all pending claims");
+    assert.equal(res.ok, false);
+    assert.ok(res.answer.toLowerCase().includes("limit exceeded") || res.answer.toLowerCase().includes("budget"));
+  });
+
+  await record("BYOK mode without API key fails closed with setup error", async () => {
+    const state = createInitialState();
+    const runtime = createAgentRuntime({
+      siteActions: createSiteActions(state),
+      manifest,
+      network,
+      links,
+      inference: { mode: "byok", api_key: "", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini" }
+    });
+    const res = await runtime.run("Verify CLM-101");
+    assert.equal(res.ok, false);
+    assert.ok(res.answer.toLowerCase().includes("no api key"));
+  });
+
+  await record("BYOK tool-calling loop runs website_* through confirmation gate", async () => {
+    let callCount = 0;
+    const state = createInitialState();
+    const runtime = createAgentRuntime({
+      siteActions: createSiteActions(state),
+      manifest,
+      network,
+      links,
+      inference: { mode: "byok", api_key: "sk-mock-byok-key", base_url: "https://router.example/v1", model: "gpt-4o-mini" },
+      confirmWrite: async () => false,
+      fetch: async (url, opts) => {
+        callCount += 1;
+        const body = JSON.parse(opts.body);
+        assert.ok(Array.isArray(body.tools) && body.tools.length === 5);
+        assert.ok(!body.messages[0].content.includes("{grounding_rule}"));
+        if (callCount === 1) {
+          return new Response(JSON.stringify({
+            choices: [{
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [{
+                  id: "tc1",
+                  type: "function",
+                  function: { name: "website_update_claim_status", arguments: JSON.stringify({ claim_id: "CLM-102", new_status: "verified" }) }
+                }]
+              }
+            }]
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "User denied the write-back." } }]
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+    });
+    const res = await runtime.run("Approve CLM-102");
+    assert.equal(res.ok, true);
+    assert.equal(callCount, 2);
+    assert.equal(state.claims.find(c => c.id === "CLM-102").status, "pending");
   });
 
   // (e) End-to-end heuristic runtime workflows
@@ -95,11 +249,9 @@ async function main() {
       links,
       confirmWrite: async () => allowWrite
     });
-    // Denied write must NOT mutate claim
     const denied = await runtime.run("Approve claim CLM-102 status write-back");
     assert.equal(denied.ok, false);
     assert.equal(state.claims.find(c => c.id === "CLM-102").status, "pending");
-    // Approved write MUST mutate claim and produce receipt
     allowWrite = true;
     const approved = await runtime.run("Approve claim CLM-102 status write-back");
     assert.equal(approved.ok, true);
@@ -131,18 +283,16 @@ async function main() {
     assert.ok(res.answer.toLowerCase().includes("refused"));
   });
 
-  // (c) & (d) UI files and local HTTP serve + CORS check
-  await record("UI files present with BYOK drawer and served with CORS headers", async () => {
+  // (c) & (d) UI files, favicon, CORS, and vercel.json
+  await record("UI files present with favicon, BYOK drawer, and served with CORS headers", async () => {
     const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
     assert.ok(html.includes("runtime/agent-runtime.js"));
+    assert.ok(html.includes("data:image/svg+xml"));
     assert.ok(html.includes("byokBaseUrl") && html.includes("byokApiKey"));
     assert.ok(html.includes("confirmModal") && html.includes("consentModal"));
-    assert.ok(fs.existsSync(path.join(rootDir, "styles.css")));
-    assert.ok(fs.existsSync(path.join(rootDir, "site.js")));
-    assert.ok(fs.existsSync(path.join(rootDir, "LICENSE")));
-    assert.ok(fs.existsSync(path.join(rootDir, "README.md")));
+    const vercel = readJson("vercel.json");
+    assert.ok(vercel.headers.some(h => h.source.includes("site-actions")));
 
-    // Lightweight in-process HTTP server check
     const mime = { ".html": "text/html", ".json": "application/json", ".js": "application/javascript", ".css": "text/css" };
     const srv = http.createServer((req, res) => {
       const rel = req.url === "/" ? "index.html" : req.url.replace(/^\/+/, "");
@@ -162,8 +312,9 @@ async function main() {
       const manRes = await fetch(`http://127.0.0.1:${port}/agent-manifest.json`);
       assert.equal(manRes.status, 200);
       assert.equal(manRes.headers.get("access-control-allow-origin"), "*");
-      const rtRes = await fetch(`http://127.0.0.1:${port}/runtime/agent-runtime.js`);
-      assert.equal(rtRes.status, 200);
+      const actRes = await fetch(`http://127.0.0.1:${port}/site-actions.js`);
+      assert.equal(actRes.status, 200);
+      assert.equal(actRes.headers.get("access-control-allow-origin"), "*");
     } finally {
       await new Promise(r => srv.close(r));
     }

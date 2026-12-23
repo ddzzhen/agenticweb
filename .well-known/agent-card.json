@@ -1,6 +1,7 @@
 {
   "name": "AuditLens Agentic Hub",
   "description": "Open agentic website for traceable compliance claim verification, evidence localization, and human-confirmed audit write-backs.",
+  "url": "https://ddzzhen.github.io/agenticweb/",
   "version": "0.1.0",
   "protocolVersion": "0.3",
   "capabilities": {
@@ -33,8 +34,8 @@
     }
   ],
   "extensions": {
-    "agentic_web_manifest": "./agent-manifest.json",
-    "portable_network": "./auditlens_network.network.json",
-    "links_map": "./links.json"
+    "agentic_web_manifest": "https://ddzzhen.github.io/agenticweb/agent-manifest.json",
+    "portable_network": "https://ddzzhen.github.io/agenticweb/auditlens_network.network.json",
+    "links_map": "https://ddzzhen.github.io/agenticweb/links.json"
   }
 }

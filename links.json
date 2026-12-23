@@ -2,7 +2,8 @@
   "version": 1,
   "networks": {
     "auditlens_network": {
-      "worldwideagenticweb": "https://worldwideagenticweb.org/worldwide_agentic_web_widget"
+      "worldwideagenticweb": "https://worldwideagenticweb.org/worldwide_agentic_web_widget",
+      "auditlens_self": "https://ddzzhen.github.io/agenticweb/auditlens_network"
     }
   }
 }

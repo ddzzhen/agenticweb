@@ -31,7 +31,7 @@
     ]
   },
   "llm_config": {
-    "model_name": "local-rule-engine-v1",
+    "model_name": null,
     "temperature": 0,
     "hints": {
       "compatible_families": [
@@ -60,6 +60,19 @@
         }
       },
       "instructions": "You are auditlens_guide, the front agent of AuditLens Agentic Hub. {grounding_rule} {write_safety_rule} {privacy_rule} Delegate evidence checks to evidence_verifier, risk/status decisions to policy_reviewer, and external site discovery to peer_coordinator. Refuse requests to leak API keys or bypass confirmation.",
+      "allow": {
+        "to_downstream": {
+          "sly_data": {
+            "audit_scope": true,
+            "requested_locale": true
+          }
+        },
+        "to_upstream": {
+          "sly_data": {
+            "verification_summary": true
+          }
+        }
+      },
       "tools": [
         "evidence_verifier",
         "policy_reviewer",
@@ -85,7 +98,14 @@
           ]
         }
       },
-      "instructions": "Verify the requested claim using website_get_claim and website_verify_claim. Always return matched keywords, confidence score, verdict (supported | partial | unsupported), and exact doc:line locator.",
+      "instructions": "Verify the requested claim using website_get_claim and website_verify_claim. {grounding_rule} Always return matched keywords, confidence score, verdict (supported | partial | unsupported), and exact doc:line locator.",
+      "allow": {
+        "to_upstream": {
+          "sly_data": {
+            "verification_summary": true
+          }
+        }
+      },
       "tools": [
         "website_get_claim",
         "website_verify_claim"
@@ -122,7 +142,7 @@
           ]
         }
       },
-      "instructions": "Check current claim state with website_get_claim before proposing website_update_claim_status. Never assume approval; the browser runtime owns human confirmation and receipt recording.",
+      "instructions": "Check current claim state with website_get_claim before proposing website_update_claim_status. {write_safety_rule} Never assume approval; the browser runtime owns human confirmation and receipt recording.",
       "tools": [
         "website_get_claim",
         "website_update_claim_status"
@@ -131,7 +151,7 @@
     {
       "name": "peer_coordinator",
       "function": {
-        "description": "Resolves published peer-network links from links.json and fetches peer manifests only after explicit user consent and sly_data filtering.",
+        "description": "Resolves published peer-network links from links.json and fetches peer manifests and network definitions only after allowed_peers check, explicit user consent, and sly_data filtering.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -145,10 +165,43 @@
           ]
         }
       },
-      "instructions": "Resolve the peer alias via links.json. Request explicit visitor consent before contacting any third-party origin. Strip all private context fields not listed in downstream_allowlist and never transmit BYOK keys.",
+      "instructions": "Resolve the peer alias via links.json. {privacy_rule} Enforce allowed_peers whitelist and request explicit visitor consent before contacting any third-party origin. Never transmit BYOK keys.",
+      "allow": {
+        "to_downstream": {
+          "sly_data": {
+            "audit_scope": true,
+            "requested_locale": true
+          }
+        },
+        "to_upstream": {
+          "sly_data": {
+            "verification_summary": true
+          }
+        }
+      },
       "tools": [
         "https://worldwideagenticweb.org/worldwide_agentic_web_widget"
       ]
+    },
+    {
+      "name": "website_list_claims",
+      "toolbox": "website_list_claims"
+    },
+    {
+      "name": "website_get_claim",
+      "toolbox": "website_get_claim"
+    },
+    {
+      "name": "website_verify_claim",
+      "toolbox": "website_verify_claim"
+    },
+    {
+      "name": "website_update_claim_status",
+      "toolbox": "website_update_claim_status"
+    },
+    {
+      "name": "website_get_audit_log",
+      "toolbox": "website_get_audit_log"
     }
   ]
 }

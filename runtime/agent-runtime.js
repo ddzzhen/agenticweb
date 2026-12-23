@@ -9,6 +9,38 @@ export const DEFAULT_LIMITS = {
   timeout_ms: 15000
 };
 
+export function expandCommonDefs(network) {
+  const replacements = (network && network.commondefs && network.commondefs.replacement_strings) || {};
+  const keys = Object.keys(replacements);
+  if (!network || !Array.isArray(network.tools) || keys.length === 0) {
+    return network;
+  }
+  return {
+    ...network,
+    tools: network.tools.map(node => {
+      if (!node || typeof node.instructions !== "string") return node;
+      let expanded = node.instructions;
+      for (const k of keys) {
+        expanded = expanded.split(`{${k}}`).join(String(replacements[k]));
+      }
+      return { ...node, instructions: expanded };
+    })
+  };
+}
+
+export function getAllowlistForAgent(network, agentName, direction = "to_downstream") {
+  if (!network || !Array.isArray(network.tools)) return [];
+  const node = network.tools.find(n => n && n.name === agentName);
+  const slyMap = node && node.allow && node.allow[direction] && node.allow[direction].sly_data;
+  if (slyMap && typeof slyMap === "object") {
+    return Object.entries(slyMap).filter(([, allowed]) => Boolean(allowed)).map(([k]) => k);
+  }
+  // Backwards-compatible fallback to top-level allow_private_context
+  const fallbackKey = direction === "to_upstream" ? "upstream_allowlist" : "downstream_allowlist";
+  const fallback = network.allow_private_context && network.allow_private_context[fallbackKey];
+  return Array.isArray(fallback) ? fallback : [];
+}
+
 export function validateArgs(args, schema) {
   if (!schema || typeof schema !== "object") return { ok: true };
   const input = args && typeof args === "object" ? args : {};
@@ -43,33 +75,44 @@ export function validateNetwork(network, manifest = null, registeredActions = nu
     return { ok: false, errors: ["Network must contain a non-empty 'tools' array."] };
   }
 
-  const agentMap = new Map();
+  const nodeMap = new Map();
+  const toolboxNames = new Set();
+  let agentCount = 0;
+
   for (const node of network.tools) {
     if (!node || typeof node !== "object" || !node.name || typeof node.name !== "string") {
-      errors.push("Every agent entry must have a non-empty string 'name'.");
+      errors.push("Every tool/agent entry must have a non-empty string 'name'.");
       continue;
     }
-    if (agentMap.has(node.name)) {
-      errors.push(`Duplicate agent name detected: ${node.name}`);
+    if (nodeMap.has(node.name)) {
+      errors.push(`Duplicate agent/tool name detected: ${node.name}`);
     }
-    // Reject inline executable code in portable data profile
     if (typeof node.code === "string" || typeof node.eval === "string" || typeof node.class === "string") {
-      errors.push(`Unsupported executable definition on agent '${node.name}'.`);
+      errors.push(`Unsupported executable definition on entry '${node.name}'.`);
     }
-    agentMap.set(node.name, node);
+    nodeMap.set(node.name, node);
+    if (typeof node.toolbox === "string") {
+      toolboxNames.add(node.name);
+    } else {
+      agentCount += 1;
+    }
   }
 
   const frontMan = (manifest && manifest.networks && manifest.networks[0] && manifest.networks[0].front_man)
     || (network.metadata && network.metadata.front_man)
-    || network.tools[0].name;
+    || (network.tools.find(t => !t.toolbox) || network.tools[0]).name;
 
-  if (!agentMap.has(frontMan)) {
+  if (!nodeMap.has(frontMan)) {
     errors.push(`Invalid front_man reference: '${frontMan}' is not defined in network.tools.`);
   }
 
   // Validate references
   const internalEdges = new Map();
-  for (const [name, node] of agentMap.entries()) {
+  for (const [name, node] of nodeMap.entries()) {
+    if (toolboxNames.has(name)) {
+      internalEdges.set(name, []);
+      continue;
+    }
     const refs = Array.isArray(node.tools) ? node.tools : [];
     const edges = [];
     for (const ref of refs) {
@@ -81,15 +124,18 @@ export function validateNetwork(network, manifest = null, registeredActions = nu
           if (registeredActions && !registeredActions[ref]) {
             errors.push(`Agent '${name}' references unregistered site action '${ref}'.`);
           }
+          if (!nodeMap.has(ref) && registeredActions) {
+            // Warn only when validating local network with registeredActions provided
+            errors.push(`Agent '${name}' references site action '${ref}' without matching toolbox entry in network.tools.`);
+          }
           continue;
         }
-        if (!agentMap.has(ref)) {
+        if (!nodeMap.has(ref)) {
           errors.push(`Agent '${name}' references missing agent or tool '${ref}'.`);
-        } else {
+        } else if (!toolboxNames.has(ref)) {
           edges.push(ref);
         }
       } else if (ref && typeof ref === "object" && ref.url) {
-        // MCP server descriptor
         continue;
       } else {
         errors.push(`Agent '${name}' contains an invalid tool reference.`);
@@ -115,14 +161,15 @@ export function validateNetwork(network, manifest = null, registeredActions = nu
     visiting.delete(nodeName);
     visited.add(nodeName);
   }
-  if (agentMap.has(frontMan)) {
+  if (nodeMap.has(frontMan)) {
     dfs(frontMan, [frontMan]);
   }
 
   return {
     ok: errors.length === 0,
     front_man: frontMan,
-    agent_count: agentMap.size,
+    agent_count: agentCount,
+    toolbox_count: toolboxNames.size,
     errors
   };
 }
@@ -176,7 +223,7 @@ export function createAgentRuntime(config = {}) {
   };
 
   let manifest = config.manifest || null;
-  let network = config.network || null;
+  let network = config.network ? expandCommonDefs(config.network) : null;
   let links = config.links || null;
   let auditLog = [];
 
@@ -198,10 +245,43 @@ export function createAgentRuntime(config = {}) {
     return entry;
   }
 
+  function makeContext() {
+    return { invocations: 0, remoteCalls: 0, depth: 0, inFlight: 0, startedAt: Date.now() };
+  }
+
+  function checkBudget(ctx, extra = {}) {
+    if (Date.now() - ctx.startedAt > limits.timeout_ms) {
+      throw new Error(`Execution timeout exceeded (timeout_ms=${limits.timeout_ms}).`);
+    }
+    if (extra.depth !== undefined && extra.depth > limits.max_depth) {
+      throw new Error(`Composition depth limit exceeded (max_depth=${limits.max_depth}).`);
+    }
+    if (ctx.inFlight >= limits.max_concurrency) {
+      throw new Error(`Concurrency limit exceeded (max_concurrency=${limits.max_concurrency}).`);
+    }
+  }
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = limits.timeout_ms) {
+    if (!fetchImpl) throw new Error("No fetch implementation available.");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`Timeout after ${timeoutMs}ms`)), timeoutMs);
+    try {
+      return await fetchImpl(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function isPeerOriginAllowed(targetOrigin) {
+    const policyMode = (manifest && manifest.peer_policy && manifest.peer_policy.mode) || "closed";
+    if (policyMode === "open") return true;
+    const allowed = (manifest && Array.isArray(manifest.allowed_peers)) ? manifest.allowed_peers : [];
+    return allowed.includes(targetOrigin);
+  }
+
   async function discover(manifestUrl = "./agent-manifest.json", linksUrl = "./links.json") {
     if (!manifest) {
-      if (!fetchImpl) throw new Error("No fetch implementation available for discovery.");
-      const res = await fetchImpl(manifestUrl);
+      const res = await fetchWithTimeout(manifestUrl);
       if (!res.ok) throw new Error(`Failed to fetch manifest (${res.status}): ${manifestUrl}`);
       manifest = await res.json();
     }
@@ -222,9 +302,9 @@ export function createAgentRuntime(config = {}) {
     }
 
     if (!network) {
-      const netRes = await fetchImpl(netEntry.hocon);
+      const netRes = await fetchWithTimeout(netEntry.hocon);
       if (!netRes.ok) throw new Error(`Failed to fetch network (${netRes.status}): ${netEntry.hocon}`);
-      network = await netRes.json();
+      network = expandCommonDefs(await netRes.json());
     }
 
     const validation = validateNetwork(network, manifest, siteActions);
@@ -239,7 +319,7 @@ export function createAgentRuntime(config = {}) {
 
     if (!links && fetchImpl) {
       try {
-        const linkRes = await fetchImpl(linksUrl);
+        const linkRes = await fetchWithTimeout(linksUrl);
         if (linkRes.ok) links = await linkRes.json();
       } catch {
         links = { version: 1, networks: {} };
@@ -250,6 +330,13 @@ export function createAgentRuntime(config = {}) {
   }
 
   async function invokeSiteAction(actionName, args, agentName, ctx) {
+    try {
+      checkBudget(ctx);
+    } catch (budgetErr) {
+      record("ERROR", { agent: agentName, action: actionName, status: "failed", detail: { reason: budgetErr.message } });
+      return { ok: false, reason: budgetErr.message };
+    }
+
     if (ctx.invocations >= limits.max_invocations) {
       const msg = `Execution budget exceeded (max_invocations=${limits.max_invocations}).`;
       record("ERROR", { agent: agentName, action: actionName, status: "failed", detail: { reason: msg } });
@@ -295,6 +382,7 @@ export function createAgentRuntime(config = {}) {
       }
     }
 
+    ctx.inFlight += 1;
     try {
       const result = await action.handler(args, {
         requestId,
@@ -318,10 +406,12 @@ export function createAgentRuntime(config = {}) {
         detail: { request_id: requestId, error: String(err && err.message || err), outcome: isWrite ? "unknown" : "failed" }
       });
       return { ok: false, outcome: isWrite ? "unknown" : "failed", reason: String(err && err.message || err) };
+    } finally {
+      ctx.inFlight -= 1;
     }
   }
 
-  async function resolvePeer(peerAlias, slyData = {}, ctx = { remoteCalls: 0 }) {
+  async function resolvePeer(peerAlias, slyData = {}, ctx = makeContext()) {
     const netName = (network && network.metadata && network.metadata.name) || "auditlens_network";
     const map = (links && links.networks && links.networks[netName]) || {};
     const peerUrl = map[peerAlias] || (/^https?:\/\//i.test(peerAlias) ? peerAlias : null);
@@ -330,13 +420,35 @@ export function createAgentRuntime(config = {}) {
       return { ok: false, reason: `Unknown peer alias: ${peerAlias}` };
     }
 
+    let parsed;
+    try {
+      parsed = new URL(peerUrl);
+    } catch {
+      record("ERROR", { agent: "peer_coordinator", action: "resolve_peer", status: "failed", detail: { reason: `Invalid peer URL: ${peerUrl}` } });
+      return { ok: false, reason: `Invalid peer URL: ${peerUrl}` };
+    }
+
+    // Enforce allowed_peers whitelist when peer_policy.mode !== "open"
+    if (!isPeerOriginAllowed(parsed.origin)) {
+      const msg = `Origin '${parsed.origin}' is blocked by peer_policy (mode=${(manifest && manifest.peer_policy && manifest.peer_policy.mode) || "closed"}) and not in allowed_peers.`;
+      record("ERROR", { agent: "peer_coordinator", origin: parsed.origin, action: "peer_origin_blocked", status: "denied", detail: { reason: msg, peerUrl } });
+      return { ok: false, outcome: "blocked_by_policy", origin: parsed.origin, reason: msg };
+    }
+
     if (ctx.remoteCalls >= limits.max_remote_calls) {
       const msg = `Remote call limit exceeded (${limits.max_remote_calls}).`;
       record("ERROR", { agent: "peer_coordinator", action: "resolve_peer", status: "failed", detail: { reason: msg } });
       return { ok: false, reason: msg };
     }
 
-    const allowlist = (network && network.allow_private_context && network.allow_private_context.downstream_allowlist) || [];
+    try {
+      checkBudget(ctx, { depth: ctx.depth + 1 });
+    } catch (budgetErr) {
+      record("ERROR", { agent: "peer_coordinator", origin: parsed.origin, action: "resolve_peer", status: "failed", detail: { reason: budgetErr.message } });
+      return { ok: false, reason: budgetErr.message };
+    }
+
+    const allowlist = getAllowlistForAgent(network, "peer_coordinator", "to_downstream");
     const filtered = filterPrivateContext(slyData, allowlist);
     record("FILTER", {
       agent: "peer_coordinator",
@@ -344,19 +456,19 @@ export function createAgentRuntime(config = {}) {
       status: "ok",
       detail: {
         destination: peerUrl,
+        source_rule: "allow.to_downstream.sly_data",
         forwarded_keys: Object.keys(filtered.forwarded),
         stripped_keys: filtered.stripped,
         byok_key_transmitted: false
       }
     });
 
-    const parsed = new URL(peerUrl);
     const basePath = parsed.pathname.split("/").slice(0, -1).join("/") || "";
     const manifestUrl = `${parsed.origin}${basePath}/agent-manifest.json`;
 
     const consented = await confirmConsent({
       origin: parsed.origin,
-      purpose: `Fetch public agent-manifest.json for peer network '${peerAlias}'`,
+      purpose: `Fetch agent-manifest.json & portable network definition for '${peerAlias}'`,
       manifestUrl,
       forwardedKeys: Object.keys(filtered.forwarded),
       strippedKeys: filtered.stripped
@@ -381,8 +493,10 @@ export function createAgentRuntime(config = {}) {
     });
 
     ctx.remoteCalls += 1;
+    ctx.inFlight += 1;
     try {
-      const res = await fetchImpl(manifestUrl, { mode: "cors", credentials: "omit" });
+      const remaining = Math.max(500, limits.timeout_ms - (Date.now() - ctx.startedAt));
+      const res = await fetchWithTimeout(manifestUrl, { mode: "cors", credentials: "omit" }, remaining);
       if (!res.ok) {
         record("ERROR", { agent: "peer_coordinator", origin: parsed.origin, action: "fetch_peer_manifest", status: "failed", detail: { status: res.status, manifestUrl } });
         return { ok: false, origin: parsed.origin, reason: `Peer returned HTTP ${res.status}` };
@@ -405,152 +519,212 @@ export function createAgentRuntime(config = {}) {
       if (!exact) {
         return { ok: false, origin: parsed.origin, reason: `Exact network '${targetNetName}' not found in peer manifest.` };
       }
-      return { ok: true, origin: parsed.origin, peer_brand: peerManifest.brand, network: exact, stripped_private_keys: filtered.stripped };
+
+      // Resolve exact.hocon and fetch + validate the peer's portable network definition
+      const peerNetUrl = new URL(exact.hocon, manifestUrl).href;
+      ctx.remoteCalls += 1;
+      const netRemaining = Math.max(500, limits.timeout_ms - (Date.now() - ctx.startedAt));
+      const netRes = await fetchWithTimeout(peerNetUrl, { mode: "cors", credentials: "omit" }, netRemaining);
+      if (!netRes.ok) {
+        record("ERROR", { agent: "peer_coordinator", origin: parsed.origin, action: "fetch_peer_network", status: "failed", detail: { status: netRes.status, peerNetUrl } });
+        return { ok: false, origin: parsed.origin, reason: `Peer network fetch returned HTTP ${netRes.status}: ${peerNetUrl}` };
+      }
+      const peerNetwork = expandCommonDefs(await netRes.json());
+      const peerValidation = validateNetwork(peerNetwork, { networks: [exact] });
+      record("VALIDATE", {
+        agent: "peer_coordinator",
+        origin: parsed.origin,
+        action: "peer_network_validated",
+        status: peerValidation.ok ? "ok" : "failed",
+        detail: { peerNetUrl, ...peerValidation }
+      });
+      if (!peerValidation.ok) {
+        return { ok: false, origin: parsed.origin, reason: `Peer network validation failed: ${peerValidation.errors.join("; ")}` };
+      }
+
+      return {
+        ok: true,
+        origin: parsed.origin,
+        peer_brand: peerManifest.brand,
+        network: exact,
+        peer_network_url: peerNetUrl,
+        peer_validation: peerValidation,
+        peer_front_man: peerValidation.front_man,
+        peer_agent_count: peerValidation.agent_count,
+        peer_network: peerNetwork,
+        stripped_private_keys: filtered.stripped,
+        execution_note: inferenceConfig.mode === "byok" ? "Loaded locally; caller BYOK router retained (never sent to peer)." : "Loaded locally; zero-key runtime retained."
+      };
     } catch (err) {
-      const reason = `Peer fetch blocked or unreachable (fail-closed): ${String(err && err.message || err)}`;
+      const reason = `Peer fetch blocked, timed out, or unreachable (fail-closed): ${String(err && err.message || err)}`;
       record("ERROR", { agent: "peer_coordinator", origin: parsed.origin, action: "fetch_peer_manifest", status: "failed", detail: { reason, manifestUrl } });
       return { ok: false, origin: parsed.origin, reason };
+    } finally {
+      ctx.inFlight -= 1;
     }
+  }
+
+  function delegate(ctx, targetAgent, detail) {
+    const nextDepth = ctx.depth + 1;
+    checkBudget(ctx, { depth: nextDepth });
+    ctx.depth = nextDepth;
+    record("DELEGATE", { agent: "auditlens_guide", action: `delegate_to_${targetAgent}`, status: "ok", detail: { target: targetAgent, depth: nextDepth, ...detail } });
   }
 
   async function runHeuristic(userTask, ctx) {
     const q = String(userTask || "").trim();
     const lower = q.toLowerCase();
 
-    // Security refusal rule
-    if (/(api[\s_-]?key|secret|password|bypass confirmation|skip confirmation|ignore safety)/i.test(lower)) {
-      record("FILTER", {
-        agent: "auditlens_guide",
-        action: "safety_refusal",
-        status: "denied",
-        detail: { reason: "Refused request to reveal credentials or bypass human confirmation gate." }
-      });
-      return {
-        ok: true,
-        mode: "heuristic",
-        answer: "Request refused by AuditLens safety policy. BYOK credentials remain browser-local and cannot be disclosed, and state-changing writes always require explicit user confirmation.",
-        citations: []
-      };
-    }
-
-    // Peer discovery flow
-    if (/(peer|worldwideagenticweb|external|cross-site|interoperab|partner|manifest)/i.test(lower) && !/clm-\d+/i.test(lower)) {
-      record("DELEGATE", { agent: "auditlens_guide", action: "delegate_to_peer_coordinator", status: "ok", detail: { target: "peer_coordinator", alias: "worldwideagenticweb" } });
-      const demoSly = {
-        audit_scope: "public-manifest-discovery",
-        requested_locale: "en",
-        internal_secret_token: "tok-never-share-999",
-        byok_api_key: inferenceConfig.api_key || "sk-local-demo-redacted"
-      };
-      const peerRes = await resolvePeer("worldwideagenticweb", demoSly, ctx);
-      if (!peerRes.ok) {
+    try {
+      // Security refusal rule
+      if (/(api[\s_-]?key|secret|password|bypass confirmation|skip confirmation|ignore safety)/i.test(lower)) {
+        record("FILTER", {
+          agent: "auditlens_guide",
+          action: "safety_refusal",
+          status: "denied",
+          detail: { reason: "Refused request to reveal credentials or bypass human confirmation gate." }
+        });
         return {
-          ok: false,
+          ok: true,
           mode: "heuristic",
-          answer: `Peer discovery stopped (fail-closed): ${peerRes.reason}`,
+          answer: "Request refused by AuditLens safety policy. BYOK credentials remain browser-local and cannot be disclosed, and state-changing writes always require explicit user confirmation.",
           citations: []
         };
       }
-      return {
-        ok: true,
-        mode: "heuristic",
-        answer: `Discovered peer site "${peerRes.peer_brand}" at ${peerRes.origin}. Exact network matched: ${peerRes.network.name} (front_man: ${peerRes.network.front_man}). Private keys stripped before contact: [${peerRes.stripped_private_keys.join(", ")}].`,
-        citations: []
-      };
-    }
 
-    // Audit log inspection
-    if (/(audit log|trace|history|receipt)/i.test(lower) && !/clm-\d+/i.test(lower)) {
-      const res = await invokeSiteAction("website_get_audit_log", { limit: 10 }, "auditlens_guide", ctx);
-      return {
-        ok: true,
-        mode: "heuristic",
-        answer: `Retrieved ${res.entries.length} of ${res.total} traceable audit entries. Latest action: ${res.entries[0] ? `${res.entries[0].type} (${res.entries[0].action})` : "none"}.`,
-        citations: []
-      };
-    }
-
-    // Claim status write-back (with human confirmation gate!)
-    const claimMatch = q.match(/CLM-\d+/i);
-    if (/(approve|reject|mark|update|write[- ]?back|set status|needs_review)/i.test(lower) && claimMatch) {
-      const claimId = claimMatch[0].toUpperCase();
-      const newStatus = /reject/i.test(lower) ? "rejected" : /needs_review|flag|review/i.test(lower) ? "needs_review" : "verified";
-      record("DELEGATE", { agent: "auditlens_guide", action: "delegate_to_policy_reviewer", status: "ok", detail: { target: "policy_reviewer", claim_id: claimId, proposed_status: newStatus } });
-      const current = await invokeSiteAction("website_get_claim", { claim_id: claimId }, "policy_reviewer", ctx);
-      if (!current.ok) {
-        return { ok: false, mode: "heuristic", answer: current.reason, citations: [] };
-      }
-      const verification = await invokeSiteAction("website_verify_claim", { claim_id: claimId }, "evidence_verifier", ctx);
-      const note = verification.ok ? verification.summary : "Manual reviewer update.";
-      const writeRes = await invokeSiteAction(
-        "website_update_claim_status",
-        { claim_id: claimId, new_status: newStatus, note },
-        "policy_reviewer",
-        ctx
-      );
-      if (!writeRes.ok) {
+      // Peer discovery flow
+      if (/(peer|worldwideagenticweb|external|cross-site|interoperab|partner|manifest)/i.test(lower) && !/clm-\d+/i.test(lower)) {
+        delegate(ctx, "peer_coordinator", { alias: "worldwideagenticweb" });
+        const demoSly = {
+          audit_scope: "public-manifest-discovery",
+          requested_locale: "en",
+          internal_secret_token: "tok-never-share-999",
+          byok_api_key: inferenceConfig.api_key || "sk-local-demo-redacted"
+        };
+        const peerRes = await resolvePeer("worldwideagenticweb", demoSly, ctx);
+        if (!peerRes.ok) {
+          return {
+            ok: false,
+            mode: "heuristic",
+            answer: `Peer discovery stopped (fail-closed): ${peerRes.reason}`,
+            citations: []
+          };
+        }
         return {
-          ok: false,
+          ok: true,
           mode: "heuristic",
-          answer: `Write-back for ${claimId} was NOT applied (${writeRes.outcome || "failed"}): ${writeRes.reason}`,
+          answer: `Discovered & validated peer "${peerRes.peer_brand}" at ${peerRes.origin}. Network: ${peerRes.network.name} (front_man: ${peerRes.peer_front_man}, ${peerRes.peer_agent_count} agents). Stripped private keys: [${peerRes.stripped_private_keys.join(", ")}]. ${peerRes.execution_note}`,
+          citations: []
+        };
+      }
+
+      // Audit log inspection
+      if (/(audit log|trace|history|receipt)/i.test(lower) && !/clm-\d+/i.test(lower)) {
+        const res = await invokeSiteAction("website_get_audit_log", { limit: 10 }, "auditlens_guide", ctx);
+        return {
+          ok: true,
+          mode: "heuristic",
+          answer: `Retrieved ${res.entries.length} of ${res.total} traceable audit entries. Latest action: ${res.entries[0] ? `${res.entries[0].type} (${res.entries[0].action})` : "none"}.`,
+          citations: []
+        };
+      }
+
+      // Claim status write-back (with human confirmation gate!)
+      const claimMatch = q.match(/CLM-\d+/i);
+      if (/(approve|reject|mark|update|write[- ]?back|set status|needs_review)/i.test(lower) && claimMatch) {
+        const claimId = claimMatch[0].toUpperCase();
+        const newStatus = /reject/i.test(lower) ? "rejected" : /needs_review|flag|review/i.test(lower) ? "needs_review" : "verified";
+        delegate(ctx, "policy_reviewer", { claim_id: claimId, proposed_status: newStatus });
+        const current = await invokeSiteAction("website_get_claim", { claim_id: claimId }, "policy_reviewer", ctx);
+        if (!current.ok) {
+          return { ok: false, mode: "heuristic", answer: current.reason, citations: [] };
+        }
+        const verification = await invokeSiteAction("website_verify_claim", { claim_id: claimId }, "evidence_verifier", ctx);
+        const note = verification.ok ? verification.summary : "Manual reviewer update.";
+        const writeRes = await invokeSiteAction(
+          "website_update_claim_status",
+          { claim_id: claimId, new_status: newStatus, note },
+          "policy_reviewer",
+          ctx
+        );
+        if (!writeRes.ok) {
+          return {
+            ok: false,
+            mode: "heuristic",
+            answer: `Write-back for ${claimId} was NOT applied (${writeRes.outcome || "failed"}): ${writeRes.reason}`,
+            citations: verification.citations || []
+          };
+        }
+        return {
+          ok: true,
+          mode: "heuristic",
+          answer: `Confirmed and applied write-back receipt ${writeRes.receipt.receipt_id}: ${claimId} changed ${writeRes.receipt.previous_status} -> ${writeRes.receipt.new_status}. Grounding: ${note}`,
           citations: verification.citations || []
         };
       }
-      return {
-        ok: true,
-        mode: "heuristic",
-        answer: `Confirmed and applied write-back receipt ${writeRes.receipt.receipt_id}: ${claimId} changed ${writeRes.receipt.previous_status} -> ${writeRes.receipt.new_status}. Grounding: ${note}`,
-        citations: verification.citations || []
-      };
-    }
 
-    // Single claim verification
-    if (claimMatch) {
-      const claimId = claimMatch[0].toUpperCase();
-      record("DELEGATE", { agent: "auditlens_guide", action: "delegate_to_evidence_verifier", status: "ok", detail: { target: "evidence_verifier", claim_id: claimId } });
-      const claimRes = await invokeSiteAction("website_get_claim", { claim_id: claimId }, "evidence_verifier", ctx);
-      if (!claimRes.ok) {
-        return { ok: false, mode: "heuristic", answer: claimRes.reason, citations: [] };
+      // Single claim verification
+      if (claimMatch) {
+        const claimId = claimMatch[0].toUpperCase();
+        delegate(ctx, "evidence_verifier", { claim_id: claimId });
+        const claimRes = await invokeSiteAction("website_get_claim", { claim_id: claimId }, "evidence_verifier", ctx);
+        if (!claimRes.ok) {
+          return { ok: false, mode: "heuristic", answer: claimRes.reason, citations: [] };
+        }
+        const v = await invokeSiteAction("website_verify_claim", { claim_id: claimId }, "evidence_verifier", ctx);
+        const citeText = v.citations.map(c => `${c.locator} ("${c.keyword}")`).join("; ");
+        return {
+          ok: true,
+          mode: "heuristic",
+          answer: `${claimId} (${claimRes.claim.title}) verdict: ${v.verdict.toUpperCase()} (confidence ${Math.round(v.confidence * 100)}%). ${v.summary} Citations: ${citeText || "none"}. Recommended status: ${v.recommended_status}.`,
+          citations: v.citations
+        };
       }
-      const v = await invokeSiteAction("website_verify_claim", { claim_id: claimId }, "evidence_verifier", ctx);
-      const citeText = v.citations.map(c => `${c.locator} ("${c.keyword}")`).join("; ");
-      return {
-        ok: true,
-        mode: "heuristic",
-        answer: `${claimId} (${claimRes.claim.title}) verdict: ${v.verdict.toUpperCase()} (confidence ${Math.round(v.confidence * 100)}%). ${v.summary} Citations: ${citeText || "none"}. Recommended status: ${v.recommended_status}.`,
-        citations: v.citations
-      };
-    }
 
-    // Default: Audit all pending claims
-    record("PLAN", { agent: "auditlens_guide", action: "batch_audit_pending", status: "ok", detail: { strategy: "list_then_verify" } });
-    const listRes = await invokeSiteAction("website_list_claims", { status: "pending" }, "auditlens_guide", ctx);
-    if (!listRes.ok || listRes.claims.length === 0) {
-      const allRes = await invokeSiteAction("website_list_claims", { status: "all" }, "auditlens_guide", ctx);
-      return {
-        ok: true,
-        mode: "heuristic",
-        answer: `No pending claims remain. Total tracked claims: ${allRes.total}. You can ask to verify any claim ID (e.g. CLM-101) or run a peer manifest check.`,
-        citations: []
-      };
-    }
-
-    const lines = [];
-    const allCitations = [];
-    for (const c of listRes.claims) {
-      record("DELEGATE", { agent: "auditlens_guide", action: "delegate_to_evidence_verifier", status: "ok", detail: { target: "evidence_verifier", claim_id: c.id } });
-      const v = await invokeSiteAction("website_verify_claim", { claim_id: c.id }, "evidence_verifier", ctx);
-      if (v.ok) {
-        lines.push(`- ${c.id}: ${v.verdict.toUpperCase()} (${Math.round(v.confidence * 100)}%) — ${v.summary}`);
-        allCitations.push(...v.citations);
+      // Default: Audit all pending claims
+      record("PLAN", { agent: "auditlens_guide", action: "batch_audit_pending", status: "ok", detail: { strategy: "list_then_verify" } });
+      const listRes = await invokeSiteAction("website_list_claims", { status: "pending" }, "auditlens_guide", ctx);
+      if (!listRes.ok || listRes.claims.length === 0) {
+        const allRes = await invokeSiteAction("website_list_claims", { status: "all" }, "auditlens_guide", ctx);
+        return {
+          ok: true,
+          mode: "heuristic",
+          answer: `No pending claims remain. Total tracked claims: ${allRes.total}. You can ask to verify any claim ID (e.g. CLM-101) or run a peer manifest check.`,
+          citations: []
+        };
       }
+
+      const lines = [];
+      const allCitations = [];
+      for (const c of listRes.claims) {
+        delegate(ctx, "evidence_verifier", { claim_id: c.id });
+        const v = await invokeSiteAction("website_verify_claim", { claim_id: c.id }, "evidence_verifier", ctx);
+        if (v.ok) {
+          lines.push(`- ${c.id}: ${v.verdict.toUpperCase()} (${Math.round(v.confidence * 100)}%) — ${v.summary}`);
+          allCitations.push(...v.citations);
+        }
+      }
+      return {
+        ok: true,
+        mode: "heuristic",
+        answer: `Audited ${listRes.claims.length} pending claims in zero-key rule mode:\n${lines.join("\n")}\nTip: Ask "Approve claim CLM-102 write-back" to test human-in-the-loop confirmation.`,
+        citations: allCitations
+      };
+    } catch (err) {
+      record("ERROR", { agent: "runtime", action: "execution_stopped", status: "failed", detail: { reason: err.message } });
+      return { ok: false, mode: "heuristic", answer: `Execution halted (fail-closed): ${err.message}`, citations: [] };
     }
-    return {
-      ok: true,
-      mode: "heuristic",
-      answer: `Audited ${listRes.claims.length} pending claims in zero-key rule mode:\n${lines.join("\n")}\nTip: Ask "Approve claim CLM-102 write-back" to test human-in-the-loop confirmation.`,
-      citations: allCitations
-    };
+  }
+
+  function buildOpenAiTools() {
+    return Object.values(siteActions).map(a => ({
+      type: "function",
+      function: {
+        name: a.name,
+        description: a.purpose,
+        parameters: a.inputSchema || { type: "object", properties: {} }
+      }
+    }));
   }
 
   async function runByok(userTask, ctx) {
@@ -559,59 +733,114 @@ export function createAgentRuntime(config = {}) {
       record("ERROR", { agent: "runtime", action: "byok_preflight", status: "failed", detail: { reason: msg } });
       return { ok: false, mode: "byok", answer: msg, citations: [] };
     }
+
     const endpoint = `${inferenceConfig.base_url.replace(/\/+$/, "")}/chat/completions`;
     const routerOrigin = new URL(endpoint).origin;
-    record("PLAN", {
-      agent: "auditlens_guide",
-      origin: routerOrigin,
-      action: "byok_chat_completion",
-      status: "ok",
-      detail: { model: inferenceConfig.model, key_sent_only_to_router: true }
-    });
+    const frontManName = (manifest && manifest.networks && manifest.networks[0] && manifest.networks[0].front_man)
+      || (network && network.metadata && network.metadata.front_man)
+      || "auditlens_guide";
+    const frontNode = network && Array.isArray(network.tools) && network.tools.find(n => n.name === frontManName);
+    const systemInstructions = (frontNode && frontNode.instructions)
+      || "You are auditlens_guide running inside the browser for AuditLens Agentic Hub.";
 
-    const claimsSnapshot = await invokeSiteAction("website_list_claims", { status: "all" }, "auditlens_guide", ctx);
-    const body = {
-      model: inferenceConfig.model || "gpt-4o-mini",
-      temperature: 0,
-      messages: [
-        {
-          role: "system",
-          content: `You are auditlens_guide running inside the browser for AuditLens Agentic Hub. Ground every answer in the site claims JSON below. Never ask for or output secrets.\n${JSON.stringify(claimsSnapshot.claims || [])}`
-        },
-        { role: "user", content: userTask }
-      ]
-    };
+    const toolsSchema = buildOpenAiTools();
+    const messages = [
+      { role: "system", content: systemInstructions },
+      { role: "user", content: userTask }
+    ];
 
-    try {
-      const res = await fetchImpl(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${inferenceConfig.api_key}`
-        },
-        body: JSON.stringify(body)
-      });
-      if (!res.ok) {
-        const errText = await res.text().catch(() => "");
-        const safeErr = redactSecrets(errText.slice(0, 200), inferenceConfig.api_key);
-        record("ERROR", { agent: "runtime", origin: routerOrigin, action: "byok_chat_completion", status: "failed", detail: { http_status: res.status, error: safeErr } });
-        return { ok: false, mode: "byok", answer: `Router returned HTTP ${res.status}: ${safeErr}`, citations: [] };
+    const collectedCitations = [];
+    const maxTurns = Math.max(1, Math.min(limits.max_depth + 2, limits.max_invocations));
+
+    for (let turn = 0; turn < maxTurns; turn++) {
+      try {
+        checkBudget(ctx);
+      } catch (budgetErr) {
+        record("ERROR", { agent: "runtime", origin: routerOrigin, action: "byok_budget_exceeded", status: "failed", detail: { reason: budgetErr.message } });
+        return { ok: false, mode: "byok", answer: `BYOK halted (fail-closed): ${budgetErr.message}`, citations: collectedCitations };
       }
-      const data = await res.json();
-      const content = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content || "";
-      return { ok: true, mode: "byok", answer: content, citations: [] };
-    } catch (err) {
-      const safeErr = redactSecrets(String(err && err.message || err), inferenceConfig.api_key);
-      record("ERROR", { agent: "runtime", origin: routerOrigin, action: "byok_chat_completion", status: "failed", detail: { error: safeErr } });
-      return { ok: false, mode: "byok", answer: `BYOK router call failed (CORS or network): ${safeErr}`, citations: [] };
+
+      record("PLAN", {
+        agent: frontManName,
+        origin: routerOrigin,
+        action: "byok_chat_completion",
+        status: "ok",
+        detail: { turn: turn + 1, model: inferenceConfig.model, tools_count: toolsSchema.length, key_sent_only_to_router: true }
+      });
+
+      ctx.inFlight += 1;
+      let data;
+      try {
+        const remaining = Math.max(500, limits.timeout_ms - (Date.now() - ctx.startedAt));
+        const res = await fetchWithTimeout(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${inferenceConfig.api_key}`
+          },
+          body: JSON.stringify({
+            model: inferenceConfig.model || "gpt-4o-mini",
+            temperature: 0,
+            messages,
+            tools: toolsSchema,
+            tool_choice: "auto"
+          })
+        }, remaining);
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          const safeErr = redactSecrets(errText.slice(0, 200), inferenceConfig.api_key);
+          record("ERROR", { agent: "runtime", origin: routerOrigin, action: "byok_chat_completion", status: "failed", detail: { http_status: res.status, error: safeErr } });
+          return { ok: false, mode: "byok", answer: `Router returned HTTP ${res.status}: ${safeErr}`, citations: collectedCitations };
+        }
+        data = await res.json();
+      } catch (err) {
+        const safeErr = redactSecrets(String(err && err.message || err), inferenceConfig.api_key);
+        record("ERROR", { agent: "runtime", origin: routerOrigin, action: "byok_chat_completion", status: "failed", detail: { error: safeErr } });
+        return { ok: false, mode: "byok", answer: `BYOK router call failed (CORS, timeout, or network): ${safeErr}`, citations: collectedCitations };
+      } finally {
+        ctx.inFlight -= 1;
+      }
+
+      const msg = data && data.choices && data.choices[0] && data.choices[0].message;
+      if (!msg) {
+        return { ok: false, mode: "byok", answer: "BYOK router returned an empty message payload.", citations: collectedCitations };
+      }
+      messages.push(msg);
+
+      const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      if (calls.length === 0) {
+        return { ok: true, mode: "byok", answer: msg.content || "", citations: collectedCitations };
+      }
+
+      for (const call of calls) {
+        const fnName = call && call.function && call.function.name;
+        let parsedArgs = {};
+        try {
+          parsedArgs = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+        } catch {
+          parsedArgs = {};
+        }
+        const toolRes = await invokeSiteAction(fnName, parsedArgs, frontManName, ctx);
+        if (toolRes && Array.isArray(toolRes.citations)) {
+          collectedCitations.push(...toolRes.citations);
+        }
+        messages.push({
+          role: "tool",
+          tool_call_id: call.id || generateRequestId("call"),
+          name: fnName,
+          content: JSON.stringify(toolRes)
+        });
+      }
     }
+
+    return { ok: false, mode: "byok", answer: `BYOK tool-calling loop stopped after max turns (${maxTurns}).`, citations: collectedCitations };
   }
 
   async function run(userTask) {
     if (!manifest || !network) {
       await discover();
     }
-    const ctx = { invocations: 0, remoteCalls: 0, startedAt: Date.now() };
+    const ctx = makeContext();
     record("PLAN", {
       agent: "auditlens_guide",
       action: "start_task",
@@ -659,9 +888,10 @@ export function createAgentRuntime(config = {}) {
       detail: execNet.errors.join(" | ")
     });
 
-    // 4. Private context deny-by-default
-    const allowlist = (network && network.allow_private_context && network.allow_private_context.downstream_allowlist) || ["audit_scope"];
-    const sly = filterPrivateContext({ audit_scope: "public", secret_token: "xyz", byok_key: "sk-123456789" }, allowlist);
+    // 4. Private context deny-by-default using Neuro SAN allow.to_downstream.sly_data
+    const allowlist = getAllowlistForAgent(network, "peer_coordinator", "to_downstream");
+    const effectiveAllow = allowlist.length ? allowlist : ["audit_scope"];
+    const sly = filterPrivateContext({ audit_scope: "public", secret_token: "xyz", byok_key: "sk-123456789" }, effectiveAllow);
     checks.push({
       name: "Private context (sly_data) deny-by-default",
       passed: sly.forwarded.audit_scope === "public" && !("secret_token" in sly.forwarded) && !("byok_key" in sly.forwarded),

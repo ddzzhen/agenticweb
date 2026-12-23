@@ -122,7 +122,9 @@ function showEvidence(claimId) {
 
 function renderNetwork(network, manifest) {
   const frontMan = manifest?.networks?.[0]?.front_man || network?.metadata?.front_man || "";
-  el.networkList.innerHTML = (network?.tools || []).map(node => {
+  const nodes = (network?.tools || []).filter(n => !n.toolbox);
+  const toolboxes = (network?.tools || []).filter(n => Boolean(n.toolbox));
+  el.networkList.innerHTML = nodes.map(node => {
     const isFront = node.name === frontMan;
     const toolsText = (node.tools || []).map(t => typeof t === "string" ? t : t.url).join(", ");
     return `
@@ -135,7 +137,15 @@ function renderNetwork(network, manifest) {
         <div class="agent-tools">tools: ${escapeHtml(toolsText || "none")}</div>
       </div>
     `;
-  }).join("");
+  }).join("") + (toolboxes.length ? `
+    <div class="agent-node">
+      <div class="agent-head">
+        <span class="agent-name">Registered Toolbox</span>
+        <span class="badge badge-neutral">${toolboxes.length} actions</span>
+      </div>
+      <div class="agent-tools">${escapeHtml(toolboxes.map(t => t.name).join(", "))}</div>
+    </div>
+  ` : "");
 }
 
 function renderAudit(entries) {

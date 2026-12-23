@@ -18,27 +18,29 @@
   ],
   "llm_router": {
     "mode": "heuristic-default",
-    "base_url": "https://api.openai.com/v1",
+    "base_url": "https://api.otari.ai/api/v1",
     "byok_router": "https://api.openai.com/v1",
-    "default_model": "local-rule-engine-v1",
+    "default_model": null,
     "mock": false,
-    "note": "Runs zero-key in local rule/heuristic mode by default. Visitors may optionally configure any OpenAI-compatible BYOK router (e.g. OpenAI, Mozilla Otari, OpenRouter, or local Ollama)."
+    "note": "Zero-key local heuristic/rule engine runs by default in the browser. Visitors may optionally enable BYOK with any OpenAI-compatible router (e.g. Mozilla Otari, OpenAI, OpenRouter, or local Ollama)."
   },
   "peer_policy": {
-    "mode": "consent-required",
+    "mode": "closed",
+    "consent_required": true,
     "deny_private_context_by_default": true
   },
   "allowed_peers": [
-    "https://worldwideagenticweb.org"
+    "https://worldwideagenticweb.org",
+    "https://ddzzhen.github.io"
   ],
   "linking": {
     "protocol": "nsdeploy-link/v1",
-    "links_map": "./links.json",
+    "links_map": "https://ddzzhen.github.io/agenticweb/links.json",
     "exports": [
       {
         "network": "auditlens_network",
         "front_man": "auditlens_guide",
-        "url": "./auditlens_network",
+        "url": "https://ddzzhen.github.io/agenticweb/auditlens_network",
         "aliases": [
           "auditlens_network",
           "auditlens_guide"
@@ -67,8 +69,16 @@
     }
   },
   "actions": {
-    "registry_module": "./site-actions.js",
+    "version": 1,
+    "module": "./site-actions.js",
     "mcp_descriptor": "./agent-mcp.json",
+    "agentTools": [
+      "website_list_claims",
+      "website_get_claim",
+      "website_verify_claim",
+      "website_update_claim_status",
+      "website_get_audit_log"
+    ],
     "confirmation_required_effects": [
       "write",
       "irreversible"
@@ -76,6 +86,7 @@
   },
   "deployment": {
     "mode": "static",
+    "public_url": "https://ddzzhen.github.io/agenticweb/",
     "direct_byok": true,
     "zero_key_default": true,
     "public_mcp_facade": false
