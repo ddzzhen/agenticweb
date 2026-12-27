@@ -1,0 +1,3 @@
+# Preserve the optional A2A discovery directory in branch-based Pages builds.
+include:
+  - .well-known

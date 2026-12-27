@@ -23,7 +23,7 @@ AuditLens Agentic Hub lets visitors and peer agents audit compliance claims dire
 
 | Requirement | Artifact / Evidence |
 | --- | --- |
-| (a) Public compliant `.json` describing agent network & capabilities | `agent-manifest.json`, `auditlens_network.network.json`, `links.json`, `agent-mcp.json`, `.well-known/agent-card.json` |
+| (a) Public compliant `.json` describing agent network & capabilities | `agent-manifest.json`, `auditlens_network.network.json`, `links.json`, `agent-mcp.json`, `agent-card.json` (Pages-accessible root copy, byte-identical mirror of standard `.well-known/agent-card.json`) |
 | (b) Browser runtime file executing the agent network | `runtime/agent-runtime.js` (zero-dependency ES module) |
 | (c) Interactive UI for users or agents | `index.html`, `styles.css`, `site.js` (console, claims table, evidence viewer, audit trail, confirmation & consent modals) |
 | (d) Optional LLM / key config UI | Collapsible **Inference / BYOK** drawer in UI + `.env.example` |
@@ -45,6 +45,8 @@ npm start   # starts local server at http://127.0.0.1:4173
 2. Import the repository in **Vercel** as a Static Site (no build command required, output directory `.`).
 3. `vercel.json` automatically configures `Access-Control-Allow-Origin: *` for all `*.json`, `/.well-known/*`, and `/runtime/*.js` files so other open agentic websites can discover and load this network cross-origin.
 4. Optional environment variables (for future serverless proxy extensions) are documented in `.env.example`.
+
+> **GitHub Pages note**: GitHub Pages legacy/Jekyll builds exclude dot-directories such as `.well-known/`, so `.well-known/agent-card.json` can return 404 there. The repository keeps the standard `.well-known/agent-card.json` file and mirrors it byte-for-byte at the root [`agent-card.json`](./agent-card.json), which the homepage links to directly.
 
 ## Security Notes
 

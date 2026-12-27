@@ -73,6 +73,9 @@ async function main() {
     links = readJson("links.json");
     mcp = readJson("agent-mcp.json");
     card = readJson(".well-known/agent-card.json");
+    const rootCardRaw = fs.readFileSync(path.join(rootDir, "agent-card.json"), "utf8");
+    const wellKnownCardRaw = fs.readFileSync(path.join(rootDir, ".well-known/agent-card.json"), "utf8");
+    assert.equal(rootCardRaw, wellKnownCardRaw, "Root agent-card.json must match .well-known/agent-card.json byte-for-byte");
     assert.equal(links.version, 1);
     assert.ok(links.networks.auditlens_network.worldwideagenticweb.startsWith("https://"));
     assert.ok(links.networks.auditlens_network.auditlens_self.startsWith("https://ddzzhen.github.io/agenticweb/"));
@@ -288,6 +291,13 @@ async function main() {
     const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
     assert.ok(html.includes("runtime/agent-runtime.js"));
     assert.ok(html.includes("data:image/svg+xml"));
+    assert.ok(html.includes("href=\"./agent-card.json\""), "Homepage must link to Pages-accessible ./agent-card.json");
+    assert.ok(!html.includes("href=\"./.well-known/agent-card.json\""), "Homepage must not link directly to ./.well-known/agent-card.json (404 on Pages)");
+    const localRefs = [...html.matchAll(/(?:href|src)="\.\/([^"#?]+)"/g)].map(m => m[1]);
+    assert.ok(localRefs.length >= 6, "Expected local asset links in index.html");
+    for (const rel of localRefs) {
+      assert.ok(fs.existsSync(path.join(rootDir, rel)), `Missing local asset referenced by index.html: ${rel}`);
+    }
     assert.ok(html.includes("byokBaseUrl") && html.includes("byokApiKey"));
     assert.ok(html.includes("confirmModal") && html.includes("consentModal"));
     const vercel = readJson("vercel.json");
@@ -315,6 +325,9 @@ async function main() {
       const actRes = await fetch(`http://127.0.0.1:${port}/site-actions.js`);
       assert.equal(actRes.status, 200);
       assert.equal(actRes.headers.get("access-control-allow-origin"), "*");
+      const cardRes = await fetch(`http://127.0.0.1:${port}/agent-card.json`);
+      assert.equal(cardRes.status, 200);
+      assert.equal(cardRes.headers.get("access-control-allow-origin"), "*");
     } finally {
       await new Promise(r => srv.close(r));
     }
