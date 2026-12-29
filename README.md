@@ -1,5 +1,11 @@
 # AuditLens Agentic Hub
 
+<a href="https://devpost.com/software/auditlens-agentic-hub"><img src="assets/participant.png" width="124" height="124" alt="Open Agentic Web Challenge participant — AuditLens on Devpost"></a>
+
+[Try AuditLens](https://ddzzhen.github.io/agenticweb/) · [Devpost entry](https://devpost.com/software/auditlens-agentic-hub) · [Watch the 79-second demo](https://www.youtube.com/watch?v=Hy2VnGKtIec)
+
+[Participant badge](https://worldwideagenticweb.org/badge/) · [LinkedIn image](assets/auditlens-linkedin.png) · [Wide image](assets/auditlens-share.png) · #OpenAgenticWeb
+
 An open agentic website built for the **Open Agentic Web Challenge** (Cognizant × Devpost, deadline `2027-01-11 08:00 PST / 16:00 UTC`), conforming to the **Minimum Viable Specification for a Worldwide Agentic Web (MVP Profile 0.3)**.
 
 - **Official Challenge**: https://cognizant-agenticweb.devpost.com/

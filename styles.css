@@ -27,6 +27,16 @@ body {
   line-height: 1.45;
 }
 
+.entry-footer {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  max-width: 1440px; margin: 0 auto; padding: 18px 24px 28px;
+  border-top: 1px solid var(--border); font-size: 14px;
+}
+.entry-footer img { display: block; }
+.entry-footer nav { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 6px; }
+.entry-footer a { color: var(--accent); text-underline-offset: 3px; }
+.entry-footer a:hover { color: var(--accent-hover); }
+
 .topbar {
   display: flex;
   align-items: center;
