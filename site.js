@@ -1,5 +1,5 @@
 import { createInitialState, createSiteActions } from "./site-actions.js";
-import { createAgentRuntime } from "./runtime/agent-runtime.js";
+import { createAgentRuntime, peerEvidence } from "./runtime/agent-runtime.js";
 
 const BYOK_STORAGE_KEY = "auditlens_byok_profile_v1";
 const state = createInitialState();
@@ -53,6 +53,8 @@ function statusBadgeClass(status) {
 }
 
 function askModal(modal, detailsEl, approveBtn, denyBtn, payload) {
+  // A second operation must not inherit a click meant for the open request.
+  if (!modal.classList.contains("hidden")) return Promise.resolve(false);
   return new Promise(resolve => {
     detailsEl.textContent = JSON.stringify(payload, null, 2);
     modal.classList.remove("hidden");
@@ -169,7 +171,8 @@ function renderAudit(entries) {
 }
 
 function renderAnswer(result) {
-  const modeTag = result.mode === "byok" ? "BYOK Router" : "Zero-Key Rule Mode";
+  const modeTag = result.mode === "contract" ? "Public contract check" :
+    result.mode === "byok" ? "BYOK Router" : "Zero-Key Rule Mode";
   const statusClass = result.ok ? "badge-green" : "badge-amber";
   const cites = Array.isArray(result.citations) && result.citations.length > 0
     ? `<ul class="citation-list">${result.citations.map(c => `<li class="citation-pill">${escapeHtml(c.locator)}</li>`).join("")}</ul>`
@@ -226,6 +229,21 @@ async function runQuery(text) {
   } catch (err) {
     renderAnswer({ ok: false, mode: runtime.getInferenceConfig().mode, answer: String(err && err.message || err), citations: [] });
   }
+}
+
+for (const button of document.querySelectorAll("button[data-peer]")) {
+  button.addEventListener("click", async () => {
+    const buttons = document.querySelectorAll("button[data-peer]");
+    buttons.forEach(b => { b.disabled = true; });
+    try {
+      const peer = await runtime.resolvePeer(button.dataset.peer);
+      renderAnswer(peerEvidence(peer));
+    } catch {
+      renderAnswer({ ok: false, mode: "contract", answer: "Could not validate the partner definition." });
+    } finally {
+      buttons.forEach(b => { b.disabled = false; });
+    }
+  });
 }
 
 // Event bindings

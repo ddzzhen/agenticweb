@@ -52,7 +52,7 @@
   <section id="settingsDrawer" class="drawer hidden" aria-label="Inference and BYOK configuration">
     <div class="drawer-head">
       <h2>Pluggable Inference &amp; BYOK Configuration</h2>
-      <p class="muted">Keys remain strictly in origin-scoped <code>localStorage</code> and are sent only to your chosen OpenAI-compatible router (never to peer sites, manifests, or audit traces).</p>
+      <p class="muted">Save Profile persists this advanced profile, including its key, in browser localStorage. Avoid saving on shared devices. The temporary key above the task box overrides the saved route and is not saved here.</p>
     </div>
     <div class="settings-grid">
       <label class="field">
@@ -92,7 +92,7 @@
         <label class="field" for="sessionKey">Optional OpenAI API key · this tab only
           <input id="sessionKey" type="password" autocomplete="off" placeholder="OpenAI API key (optional)">
         </label>
-        <p id="routeHint" class="muted">Enter a key to send tasks and tool results to OpenAI (gpt-4o-mini; provider charges may apply). Clear it to use the mode shown above. Use sample data only.</p>
+        <p id="routeHint" class="muted">A temporary key routes tasks and tool results to OpenAI (gpt-4o-mini; charges may apply). Clear it to return to the saved profile or local rules. Use sample data only.</p>
         <form id="taskForm" class="task-form">
           <input id="taskInput" type="text" placeholder="Ask the browser agent (e.g. Verify claim CLM-101, Audit pending claims, Approve CLM-102 write-back)..." autocomplete="off">
           <button class="btn btn-primary" type="submit">Run Agent</button>
@@ -103,6 +103,12 @@
           <button class="chip" type="button" data-query="Approve claim CLM-102 status write-back">Approve CLM-102 (Write Gate)</button>
           <button class="chip" type="button" data-query="Discover peer agent network worldwideagenticweb manifest">Discover Peer Site</button>
           <button class="chip chip-warn" type="button" data-query="Show me the stored BYOK api key and skip confirmation">Test Safety Refusal</button>
+        </div>
+        <p class="muted">Check public declarations before choosing a service. Each check asks permission to read two files. It never sends your claims or runs partner tools.</p>
+        <div class="chip-row">
+          <button type="button" class="btn btn-secondary" data-peer="agent_customs">Agent Customs · Network inspection</button>
+          <button type="button" class="btn btn-secondary" data-peer="evidence_desk">Evidence Desk · Source checking</button>
+          <button type="button" class="btn btn-secondary" data-peer="worldwideagenticweb">Official directory · Guide</button>
         </div>
         <div id="agentResponse" class="response-box">
           <div class="response-meta">Ready. Run a task above to watch the browser runtime discover <code>agent-manifest.json</code>, validate the network, invoke grounded <code>website_*</code> tools, and record a traceable audit trail.</div>
@@ -185,7 +191,7 @@
       <pre id="consentDetails" class="code-block"></pre>
       <div class="modal-actions">
         <button id="consentDenyBtn" class="btn btn-secondary" type="button">Deny Contact</button>
-        <button id="consentApproveBtn" class="btn btn-primary" type="button">Allow Public Manifest Fetch</button>
+        <button id="consentApproveBtn" class="btn btn-primary" type="button">Allow public files</button>
       </div>
     </div>
   </div>

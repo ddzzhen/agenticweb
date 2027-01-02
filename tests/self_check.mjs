@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createInitialState, createSiteActions } from "../site-actions.js";
 import {
   createAgentRuntime,
+  peerEvidence,
   validateNetwork,
   expandCommonDefs,
   getAllowlistForAgent,
@@ -151,6 +152,11 @@ async function main() {
     assert.equal(res.ok, true, res.reason);
     assert.equal(res.peer_front_man, "guide");
     assert.equal(res.peer_agent_count, 1);
+    const evidence = peerEvidence(res);
+    assert.equal(evidence.ok, true);
+    assert.equal(evidence.citations.length, 2);
+    assert.ok(evidence.citations[1].locator.includes("widget.network.json"));
+    assert.equal(peerEvidence({ ...res, network: { front_man: "missing" } }).ok, false);
     assert.equal(seenRequests.length, 2);
     for (const r of seenRequests) {
       assert.equal(r.credentials, "omit");
@@ -185,6 +191,39 @@ async function main() {
     const res = await runtime.run("Verify CLM-101");
     assert.equal(res.ok, false);
     assert.ok(res.answer.toLowerCase().includes("no api key"));
+  });
+
+  await record("Partner buttons match the consent registry, allowed origins and portable network", async () => {
+    const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
+    const aliases = [...html.matchAll(/data-peer="([a-z_]+)"/g)].map(m => m[1]);
+    assert.deepEqual(aliases.sort(), ["agent_customs", "evidence_desk", "worldwideagenticweb"]);
+    for (const alias of aliases) {
+      const url = links.networks.auditlens_network[alias];
+      assert.ok(url.startsWith("https://"));
+      assert.ok(manifest.allowed_peers.includes(new URL(url).origin));
+      assert.ok(manifest.linking.imports.some(p => p.alias === alias && p.url === url && p.consent_required === true));
+      assert.ok(network.tools.find(n => n.name === "peer_coordinator").tools.includes(url));
+    }
+  });
+
+  await record("Peer cannot switch origin after consent or redirect requests", async () => {
+    let requests = 0;
+    const runtime = createAgentRuntime({
+      siteActions: createSiteActions(createInitialState()), manifest, network, links,
+      confirmConsent: async () => true,
+      fetch: async (_url, opts) => {
+        requests++;
+        assert.equal(opts.redirect, "error");
+        assert.equal(opts.credentials, "omit");
+        assert.equal(opts.referrerPolicy, "no-referrer");
+        return Response.json({ networks: [{ name: "worldwide_agentic_web_widget",
+          front_man: "guide", hocon: "https://other.example/unapproved.json" }] });
+      }
+    });
+    const denied = await runtime.resolvePeer("worldwideagenticweb");
+    assert.equal(denied.ok, false);
+    assert.match(denied.reason, /approved origin/);
+    assert.equal(requests, 1);
   });
 
   await record("Temporary key stays on OpenAI and never changes the stored route", async () => {

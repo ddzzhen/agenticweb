@@ -205,6 +205,28 @@ function generateRequestId(prefix = "req") {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+// Read-only contract check. Peer text is evidence, never executable code or a model prompt.
+export function peerEvidence(peer) {
+  if (!peer.ok) return { ok: false, mode: "contract", answer: peer.reason, citations: [] };
+  const nodes = peer.peer_network.tools;
+  const guide = nodes.find(n => n.name === peer.peer_front_man && !n.toolbox);
+  const actions = nodes.filter(n => typeof n.toolbox === "string").map(n => n.name);
+  const claim = peer.network.front_man;
+  const match = Boolean(guide && claim && guide.name === claim);
+  const label = match ? `Front agent ${claim} confirmed` : "Front agent not confirmed";
+  return {
+    ok: match, mode: "contract",
+    answer: `${peer.peer_brand}: ${label}. ${peer.peer_agent_count} agents. ` +
+      `Roles: ${nodes.filter(n => !n.toolbox).map(n => n.name).slice(0, 5).join(", ")}. ` +
+      `Declared toolboxes: ${actions.slice(0, 6).join(", ") || "none"}. ` +
+      "This verifies public declarations, not tool behavior or compliance. No partner actions were executed.",
+    citations: [
+      { locator: `${peer.peer_manifest_url} → ${peer.network.name}.front_man` },
+      { locator: `${peer.peer_network_url} → tools[].name` }
+    ]
+  };
+}
+
 export function createAgentRuntime(config = {}) {
   const fetchImpl = config.fetch || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const siteActions = config.siteActions || {};
@@ -496,7 +518,8 @@ export function createAgentRuntime(config = {}) {
     ctx.inFlight += 1;
     try {
       const remaining = Math.max(500, limits.timeout_ms - (Date.now() - ctx.startedAt));
-      const res = await fetchWithTimeout(manifestUrl, { mode: "cors", credentials: "omit" }, remaining);
+      const peerOptions = { mode: "cors", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" };
+      const res = await fetchWithTimeout(manifestUrl, peerOptions, remaining);
       if (!res.ok) {
         record("ERROR", { agent: "peer_coordinator", origin: parsed.origin, action: "fetch_peer_manifest", status: "failed", detail: { status: res.status, manifestUrl } });
         return { ok: false, origin: parsed.origin, reason: `Peer returned HTTP ${res.status}` };
@@ -521,10 +544,17 @@ export function createAgentRuntime(config = {}) {
       }
 
       // Resolve exact.hocon and fetch + validate the peer's portable network definition
-      const peerNetUrl = new URL(exact.hocon, manifestUrl).href;
+      if (typeof exact.hocon !== "string" || !exact.hocon.trim()) {
+        return { ok: false, reason: "Peer network definition is missing." };
+      }
+      const definition = new URL(exact.hocon, manifestUrl);
+      if (definition.origin !== parsed.origin || definition.username || definition.password) {
+        return { ok: false, reason: "Network definition outside the approved origin." };
+      }
+      const peerNetUrl = definition.href;
       ctx.remoteCalls += 1;
       const netRemaining = Math.max(500, limits.timeout_ms - (Date.now() - ctx.startedAt));
-      const netRes = await fetchWithTimeout(peerNetUrl, { mode: "cors", credentials: "omit" }, netRemaining);
+      const netRes = await fetchWithTimeout(peerNetUrl, peerOptions, netRemaining);
       if (!netRes.ok) {
         record("ERROR", { agent: "peer_coordinator", origin: parsed.origin, action: "fetch_peer_network", status: "failed", detail: { status: netRes.status, peerNetUrl } });
         return { ok: false, origin: parsed.origin, reason: `Peer network fetch returned HTTP ${netRes.status}: ${peerNetUrl}` };
@@ -546,6 +576,7 @@ export function createAgentRuntime(config = {}) {
         ok: true,
         origin: parsed.origin,
         peer_brand: peerManifest.brand,
+        peer_manifest_url: manifestUrl,
         network: exact,
         peer_network_url: peerNetUrl,
         peer_validation: peerValidation,

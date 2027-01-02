@@ -31,7 +31,9 @@
   },
   "allowed_peers": [
     "https://worldwideagenticweb.org",
-    "https://ddzzhen.github.io"
+    "https://ddzzhen.github.io",
+    "https://montbaga.github.io",
+    "https://andipangeranm142.github.io"
   ],
   "linking": {
     "protocol": "nsdeploy-link/v1",
@@ -51,6 +53,16 @@
       {
         "alias": "worldwideagenticweb",
         "url": "https://worldwideagenticweb.org/worldwide_agentic_web_widget",
+        "consent_required": true
+      },
+      {
+        "alias": "agent_customs",
+        "url": "https://montbaga.github.io/agent-customs/agent_customs",
+        "consent_required": true
+      },
+      {
+        "alias": "evidence_desk",
+        "url": "https://andipangeranm142.github.io/evidence-desk/evidence_desk",
         "consent_required": true
       }
     ],
