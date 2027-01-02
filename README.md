@@ -20,6 +20,7 @@ AuditLens Agentic Hub lets visitors and peer agents audit compliance claims dire
 ### Key Capabilities
 
 - **Zero-Key Default Mode (No Paid APIs Required)**: Runs out of the box using a deterministic local rule/heuristic planner (`local-rule-engine-v1`), inspired by `zyrelyx-docaudit` rule-mode verification.
+- **Session model access**: Enter a temporary OpenAI key above the task input, then run a sample. The task, agent instructions and tool results go to OpenAI (gpt-4o-mini); normal provider charges may apply. This field overrides saved settings without storing its value. Clear it to restore the selected mode. Use only sample data. The default no-key path is deterministic, not an LLM.
 - **Optional BYOK OpenAI-Compatible Router**: Visitors can configure any OpenAI-compatible router (`base_url`, `model`, `api_key`, such as OpenAI, Mozilla Otari, OpenRouter, or local Ollama) in the UI. Keys remain strictly in origin-scoped `localStorage` and are never sent to peer sites or written into traces/manifests.
 - **Portable Multi-Agent Network**: `auditlens_guide` (front agent) delegates to `evidence_verifier`, `policy_reviewer`, and `peer_coordinator`, serialized as Neuro SAN JSON (`auditlens_network.network.json`).
 - **User-Owned Writes**: Status write-back (`website_update_claim_status`) pauses for an explicit Confirmation Modal displaying origin, action, effect, arguments, and request ID. Denying fails closed and logs `denied_by_user`.

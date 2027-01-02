@@ -89,6 +89,10 @@
           <h2>Browser Agent Console</h2>
           <span id="discoveryStatus" class="badge badge-neutral">Initializing...</span>
         </div>
+        <label class="field" for="sessionKey">Optional OpenAI API key · this tab only
+          <input id="sessionKey" type="password" autocomplete="off" placeholder="OpenAI API key (optional)">
+        </label>
+        <p id="routeHint" class="muted">Enter a key to send tasks and tool results to OpenAI (gpt-4o-mini; provider charges may apply). Clear it to use the mode shown above. Use sample data only.</p>
         <form id="taskForm" class="task-form">
           <input id="taskInput" type="text" placeholder="Ask the browser agent (e.g. Verify claim CLM-101, Audit pending claims, Approve CLM-102 write-back)..." autocomplete="off">
           <button class="btn btn-primary" type="submit">Run Agent</button>

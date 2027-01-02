@@ -187,6 +187,30 @@ async function main() {
     assert.ok(res.answer.toLowerCase().includes("no api key"));
   });
 
+  await record("Temporary key stays on OpenAI and never changes the stored route", async () => {
+    const calls = [];
+    const runtime = createAgentRuntime({
+      manifest, network, links, siteActions: createSiteActions(createInitialState()),
+      inference: { mode: "heuristic", base_url: "https://router.example/v1", api_key: "" },
+      fetch: async (url, opts) => {
+        calls.push(url);
+        assert.equal(opts.headers.Authorization, "Bearer temporary-demo-token");
+        assert.ok(!opts.body.includes("temporary-demo-token"));
+        const payload = JSON.parse(opts.body);
+        assert.equal(payload.model, "gpt-4o-mini");
+        assert.ok(payload.messages[0].content.includes("auditlens_guide"));
+        return Response.json({ choices: [{message: { role: "assistant", content: "Review complete." }}] });
+      }
+    });
+    const answer = await runtime.run("Verify CLM-101", "temporary-demo-token");
+    assert.equal(answer.answer, "Review complete.");
+    assert.equal(runtime.getInferenceConfig().base_url, "https://router.example/v1");
+    assert.equal(runtime.getInferenceConfig().has_key, false);
+    assert.ok(!runtime.exportTrace().includes("temporary-demo-token"));
+    assert.equal((await runtime.run("Verify CLM-101")).mode, "heuristic");
+    assert.deepEqual(calls, ["https://api.openai.com/v1/chat/completions"]);
+  });
+
   await record("BYOK tool-calling loop runs website_* through confirmation gate", async () => {
     let callCount = 0;
     const state = createInitialState();

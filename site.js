@@ -182,6 +182,10 @@ function renderAnswer(result) {
 }
 
 function updateModeBadge() {
+  if (sessionKey.value.trim()) {
+    el.modeBadge.textContent = "Session · OpenAI gpt-4o-mini";
+    return;
+  }
   const cfg = runtime.getInferenceConfig();
   if (cfg.mode === "byok") {
     el.modeBadge.textContent = cfg.has_key ? `BYOK: ${cfg.model || "custom"}` : "BYOK (Key Missing)";
@@ -208,13 +212,16 @@ function loadStoredByok() {
   updateModeBadge();
 }
 
+const sessionKey = document.getElementById("sessionKey");
+sessionKey.addEventListener("input", updateModeBadge);
+
 async function runQuery(text) {
   const q = String(text || "").trim();
   if (!q) return;
   el.taskInput.value = q;
   el.agentResponse.innerHTML = "<div class=\"response-meta\">Running browser agent network...</div>";
   try {
-    const result = await runtime.run(q);
+    const result = await runtime.run(q, sessionKey.value.trim());
     renderAnswer(result);
   } catch (err) {
     renderAnswer({ ok: false, mode: runtime.getInferenceConfig().mode, answer: String(err && err.message || err), citations: [] });
@@ -260,6 +267,7 @@ el.saveSettingsBtn.addEventListener("click", () => {
 });
 
 el.deleteSettingsBtn.addEventListener("click", () => {
+  sessionKey.value = "";
   try { localStorage.removeItem(BYOK_STORAGE_KEY); } catch {}
   el.inferenceMode.value = "heuristic";
   el.byokBaseUrl.value = "https://api.openai.com/v1";

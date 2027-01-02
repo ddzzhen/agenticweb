@@ -727,7 +727,7 @@ export function createAgentRuntime(config = {}) {
     }));
   }
 
-  async function runByok(userTask, ctx) {
+  async function runByok(userTask, ctx, inferenceConfig) {
     if (!inferenceConfig.api_key) {
       const msg = "BYOK mode is selected, but no API key is configured. Add a key in Settings or switch back to Zero-Key Heuristic mode.";
       record("ERROR", { agent: "runtime", action: "byok_preflight", status: "failed", detail: { reason: msg } });
@@ -836,7 +836,11 @@ export function createAgentRuntime(config = {}) {
     return { ok: false, mode: "byok", answer: `BYOK tool-calling loop stopped after max turns (${maxTurns}).`, citations: collectedCitations };
   }
 
-  async function run(userTask) {
+  async function run(userTask, sessionKey = "") {
+    // Snapshot the route per run; a temporary key must never follow a saved custom endpoint.
+    const route = sessionKey
+      ? { mode: "byok", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini", api_key: sessionKey }
+      : { ...inferenceConfig };
     if (!manifest || !network) {
       await discover();
     }
@@ -845,9 +849,9 @@ export function createAgentRuntime(config = {}) {
       agent: "auditlens_guide",
       action: "start_task",
       status: "ok",
-      detail: { mode: inferenceConfig.mode, task: userTask }
+      detail: { mode: route.mode, task: redactSecrets(userTask, sessionKey) }
     });
-    return inferenceConfig.mode === "byok" ? runByok(userTask, ctx) : runHeuristic(userTask, ctx);
+    return route.mode === "byok" ? runByok(userTask, ctx, route) : runHeuristic(userTask, ctx);
   }
 
   function runSecuritySelfTest() {
